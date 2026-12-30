@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: muqi-go
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: KATAGO_MODEL_URL
+        sync: false
+      - key: PORT
+        value: 10000
