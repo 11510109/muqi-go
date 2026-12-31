@@ -1,9 +1,88 @@
 <!doctype html>
-<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>木棋 Go｜KataGo</title><link rel="stylesheet" href="style.css"></head>
-<body><main class="shell">
-<header><div><div class="eyebrow">KATAGO · ONLINE GO</div><h1>木棋 <span>GO</span></h1><p>靜心落子，布局全局。</p></div><div class="status" id="status">連線中…</div></header>
-<section class="layout"><div class="board-card"><div class="board-top"><span>對弈棋盤</span><span id="turn">黑棋先行</span></div><div class="board-wrap"><canvas id="board" aria-label="圍棋棋盤"></canvas></div><div class="board-foot"><span>● 黑棋</span><span>○ 白棋</span><span id="count">0 手</span></div></div>
-<aside><section class="panel"><h2>對局設定</h2><label>棋盤大小<select id="size"><option value="9">9 × 9</option><option value="13">13 × 13</option><option value="19" selected>19 × 19</option></select></label><label>你執哪一方<select id="side"><option value="B">黑棋</option><option value="W">白棋</option></select></label><label>AI 強度<select id="strength"><option value="easy">入門</option><option value="normal" selected>進階</option><option value="strong">強力</option></select></label><label>貼目<select id="komi"><option value="6.5">6.5</option><option value="7.5" selected>7.5</option><option value="0.5">0.5</option></select></label><button id="new" class="primary">開始新棋局</button><div class="actions"><button id="undo">重新開始</button><button id="pass">虛手</button></div></section>
-<section class="panel info"><h2>棋局資訊</h2><p id="message">正在連接 KataGo…</p><p class="hint">點擊交叉點落子。棋盤規則與提子由 KataGo 判定。</p></section></aside></section>
-<footer>木棋 Go · C++ × KataGo · 開源自架版</footer></main><script src="app.js"></script></body></html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>木棋 Go｜KataGo</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="shell">
+  <header>
+    <div>
+      <div class="eyebrow">KATAGO · ONLINE GO</div>
+      <h1>木棋 <span>GO</span></h1>
+      <p>靜心落子，布局全局。</p>
+    </div>
+    <div class="status" id="status">連線中…</div>
+  </header>
 
+  <section class="layout">
+    <div class="board-card">
+      <div class="board-top">
+        <span>對弈棋盤</span>
+        <span id="turn">黑棋先行</span>
+      </div>
+      <div class="board-wrap">
+        <canvas id="board" aria-label="圍棋棋盤"></canvas>
+      </div>
+      <div class="board-foot">
+        <span>● 黑棋</span>
+        <span>○ 白棋</span>
+        <span id="count">0 手</span>
+      </div>
+    </div>
+
+    <aside>
+      <section class="panel">
+        <h2>對局設定</h2>
+        <label>棋盤大小
+          <select id="size">
+            <option value="9">9 × 9</option>
+            <option value="13">13 × 13</option>
+            <option value="19" selected>19 × 19</option>
+          </select>
+        </label>
+        <label>你執哪一方
+          <select id="side">
+            <option value="B">黑棋</option>
+            <option value="W">白棋</option>
+          </select>
+        </label>
+        <label>AI 強度
+          <select id="strength">
+            <option value="easy">入門</option>
+            <option value="normal" selected>進階</option>
+            <option value="strong">強力</option>
+          </select>
+        </label>
+        <label>貼目
+          <select id="komi">
+            <option value="6.5">6.5</option>
+            <option value="7.5" selected>7.5</option>
+            <option value="0.5">0.5</option>
+          </select>
+        </label>
+
+        <button id="new" class="primary">開始新棋局</button>
+
+        <div class="actions">
+          <button id="undo">悔棋</button>
+          <button id="pass">虛手</button>
+          <button id="score">終局數子</button>
+        </div>
+      </section>
+
+      <section class="panel info">
+        <h2>棋局資訊</h2>
+        <p id="message">正在連接 KataGo…</p>
+        <p class="hint">點擊交叉點落子。棋盤規則與提子由 KataGo 判定。</p>
+      </section>
+    </aside>
+  </section>
+
+  <footer>木棋 Go · C++ × KataGo · 開源自架版</footer>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
