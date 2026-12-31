@@ -183,6 +183,34 @@ int main() {
             res.set_content(state("已悔棋").dump(),"application/json");
         } catch(const std::exception& e){ res.status=400; res.set_content(json{{"ok",false},{"error",e.what()}}.dump(),"application/json"); }
     });
+     // 新增：終局數子（呼叫 KataGo 計算目前盤面勝負）
+    svr.Post("/api/score", [](const httplib::Request&, httplib::Response& res){
+        std::lock_guard<std::mutex> lock(gameMutex);
+        try {
+            // 執行 KataGo 終局計算
+            std::string raw = engine.command("final_score");
+            std::string score = gtpMove(raw); // 例如回傳 "B+2.5" 或 "W+1.5"
+            
+            // 將英文結果轉為好懂的中文說明
+            std::string desc = score;
+            if (score.size() >= 3 && (score[0] == 'B' || score[0] == 'W') && score[1] == '+') {
+                std::string side = (score[0] == 'B') ? "黑棋" : "白棋";
+                std::string diff = score.substr(2);
+                if (diff == "R" || diff == "Resign") desc = side + "中盤勝";
+                else desc = side + "勝 " + diff + " 目（子）";
+            } else if (score == "0" || score == "Draw") {
+                desc = "和棋";
+            }
+
+            json out = state("終局計算完成：" + desc);
+            out["score"] = score;
+            out["scoreText"] = desc;
+            res.set_content(out.dump(), "application/json");
+        } catch(const std::exception& e){
+            res.status = 400;
+            res.set_content(json{{"ok", false}, {"error", e.what()}}.dump(), "application/json");
+        }
+    });
     int port=8080; if(const char* p=std::getenv("PORT")) port=std::atoi(p);
     std::cout<<"Go server listening on 0.0.0.0:"<<port<<"\n";
     svr.listen("0.0.0.0",port);
