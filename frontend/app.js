@@ -282,17 +282,17 @@ function draw() {
 }
 
 function updateLabels() {
-  $('count').textContent = moves + ' \u624b';
-  if ($('capB')) $('capB').textContent = '\u25cf \u9ed1\u63d0 ' + capturedB + ' \u5b50';
-  if ($('capW')) $('capW').textContent = '\u25cb \u767d\u63d0 ' + capturedW + ' \u5b50';
+  $('count').textContent = moves + ' 手';
+  if ($('capB')) $('capB').textContent = '● 黑提 ' + capturedB + ' 子';
+  if ($('capW')) $('capW').textContent = '○ 白提 ' + capturedW + ' 子';
 
   if (isReviewMode) {
-    $('turn').textContent = '\u68cb\u8b5c\u5fa9\u76e4\u4e2d';
+    $('turn').textContent = '棋譜復盤中';
     if ($('reviewProgress')) {
-      $('reviewProgress').textContent = reviewIndex + ' / ' + reviewMoves.length + ' \u624b';
+      $('reviewProgress').textContent = reviewIndex + ' / ' + reviewMoves.length + ' 手';
     }
   } else {
-    $('turn').textContent = human === 'B' ? '\u4f60\u57f7\u9ed1\u68cb' : '\u4f60\u57f7\u767d\u68cb';
+    $('turn').textContent = human === 'B' ? '你執黑棋' : '你執白棋';
   }
 }
 
@@ -307,7 +307,7 @@ async function api(path, data = {}) {
     body: JSON.stringify(data)
   });
   let j = await r.json();
-  if (!r.ok || !j.ok) throw Error(j.error || '\u4f3a\u670d\u5668\u932f\u8aa4');
+  if (!r.ok || !j.ok) throw Error(j.error || '伺服器錯誤');
   return j;
 }
 
