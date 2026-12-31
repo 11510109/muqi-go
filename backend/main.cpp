@@ -205,10 +205,7 @@ int main() {
         }
     });
 
-    int port=8080; if(const char* p=std::getenv("PORT")) port=std::atoi(p);
-    std::cout<<"Go server listening on 0.0.0.0:"<<port<<"\n";
-    svr.listen("0.0.0.0",port);
-}
+   
     int port=8080; if(const char* p=std::getenv("PORT")) port=std::atoi(p);
     std::cout<<"Go server listening on 0.0.0.0:"<<port<<"\n";
     svr.listen("0.0.0.0",port);
