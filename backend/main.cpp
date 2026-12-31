@@ -169,7 +169,7 @@ int main() {
                     ++moveCount;
                 }
             }
-            auto out=state("新棋局開始");
+          
             out["aiMove"]=ai;
             out["handicapStones"]=hStones;
             auto out=state("新棋局開始"); out["aiMove"]=ai;
