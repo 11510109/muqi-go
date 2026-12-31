@@ -6,10 +6,17 @@
   <title>木棋 Go｜KataGo</title>
   <link rel="stylesheet" href="style.css">
   <style>
-    /* 手機版與復盤控制列微調 */
     canvas { touch-action: manipulation; }
     .actions-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
     .actions-grid button { min-height: 40px; font-size: 14px; }
+    .board-foot {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 13px;
+    }
     .review-bar {
       display: none;
       margin-top: 10px;
@@ -24,8 +31,8 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-top: 10px;
-      padding: 6px 2px;
+      margin-top: 8px;
+      padding: 4px 2px;
       font-size: 14px;
     }
     .toggle-row input[type="checkbox"] { width: 18px; height: 18px; cursor: pointer; }
@@ -57,12 +64,11 @@
         <canvas id="board" aria-label="圍棋棋盤"></canvas>
       </div>
       <div class="board-foot">
-        <span>● 黑棋</span>
-        <span>○ 白棋</span>
+        <span id="capB">● 黑提 0 子</span>
+        <span id="capW">○ 白提 0 子</span>
         <span id="count">0 手</span>
       </div>
 
-      <!-- SGF 復盤控制列（載入棋譜後自動顯示） -->
       <div class="review-bar" id="reviewBar">
         <div style="display:flex; justify-content:space-between; font-size:13px;">
           <strong>棋譜復盤模式</strong>
@@ -95,6 +101,19 @@
             <option value="W">白棋</option>
           </select>
         </label>
+        <label>讓子設定
+          <select id="handicap">
+            <option value="0" selected>不分先（不讓子）</option>
+            <option value="2">讓 2 子</option>
+            <option value="3">讓 3 子</option>
+            <option value="4">讓 4 子</option>
+            <option value="5">讓 5 子</option>
+            <option value="6">讓 6 子</option>
+            <option value="7">讓 7 子</option>
+            <option value="8">讓 8 子</option>
+            <option value="9">讓 9 子</option>
+          </select>
+        </label>
         <label>AI 強度
           <select id="strength">
             <option value="easy">入門</option>
@@ -114,6 +133,10 @@
           <span>顯示棋子手數</span>
           <input type="checkbox" id="showNumbers">
         </div>
+        <div class="toggle-row">
+          <span>觸控二次確認（防誤觸）</span>
+          <input type="checkbox" id="touchConfirm" checked>
+        </div>
 
         <button id="new" class="primary" style="margin-top:8px;">開始新棋局</button>
 
@@ -131,7 +154,7 @@
       <section class="panel info">
         <h2>棋局資訊</h2>
         <p id="message">正在連接 KataGo…</p>
-        <p class="hint">點擊交叉點落子，或載入 SGF 棋譜進行復盤。</p>
+        <p class="hint">手機觸控時先點選預覽位置，再點一次確認落子。</p>
       </section>
     </aside>
   </section>
