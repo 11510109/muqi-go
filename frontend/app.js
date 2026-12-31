@@ -2,16 +2,21 @@ const canvas = document.getElementById('board'), ctx = canvas.getContext('2d');
 const $ = id => document.getElementById(id);
 let size = 19, grid = [], moveNumGrid = [], human = 'B', busy = false, moves = 0;
 let lastMove = null;
+let previewMove = null; // 手機觸控防誤觸預覽座標 {x, y}
+let capturedB = 0;      // 黑方提掉的白子總數
+let capturedW = 0;      // 白方提掉的黑子總數
+let handicapStones = []; // 讓子開局座標陣列
 let history = [];
 let moveRecords = [];
 let gameResult = '';
 let consecutivePasses = 0;
 let isGameOver = false;
 let showNumbers = false;
+let isTouchDevice = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
 
 // SGF 復盤模式狀態
 let isReviewMode = false;
-let reviewMoves = []; // [{color: 'B'|'W', x: number, y: number, pass: boolean}]
+let reviewMoves = [];
 let reviewIndex = 0;
 
 let audioCtx = null;
@@ -39,10 +44,14 @@ function resetBoardArrays() {
   moveNumGrid = Array.from({ length: size }, () => Array(size).fill(0));
   moves = 0;
   lastMove = null;
+  previewMove = null;
+  capturedB = 0;
+  capturedW = 0;
 }
 
 function blank() {
   resetBoardArrays();
+  handicapStones = [];
   history = [];
   moveRecords = [];
   gameResult = '';
@@ -60,6 +69,8 @@ function saveSnapshot() {
     moveNumGrid: moveNumGrid.map(row => [...row]),
     moves: moves,
     lastMove: lastMove ? { ...lastMove } : null,
+    capturedB: capturedB,
+    capturedW: capturedW,
     recordLen: moveRecords.length
   });
 }
@@ -71,7 +82,10 @@ function restoreSnapshot() {
   moveNumGrid = snap.moveNumGrid;
   moves = snap.moves;
   lastMove = snap.lastMove;
+  capturedB = snap.capturedB;
+  capturedW = snap.capturedW;
   moveRecords.length = snap.recordLen;
+  previewMove = null;
   gameResult = '';
   consecutivePasses = 0;
   draw();
@@ -95,6 +109,7 @@ function captureDeadStones(x, y, color) {
   const opp = color === 'B' ? 'W' : 'B';
   const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
   const visited = Array.from({ length: size }, () => Array(size).fill(false));
+  let totalCaptured = 0;
 
   for (const [dx, dy] of dirs) {
     const nx = x + dx, ny = y + dy;
@@ -130,11 +145,18 @@ function captureDeadStones(x, y, color) {
     }
 
     if (liberties === 0) {
+      totalCaptured += group.length;
       for (const [gx, gy] of group) {
         grid[gy][gx] = '.';
         moveNumGrid[gy][gx] = 0;
       }
     }
+  }
+
+  // 累計提子數
+  if (totalCaptured > 0) {
+    if (color === 'B') capturedB += totalCaptured;
+    else capturedW += totalCaptured;
   }
 }
 
@@ -190,7 +212,6 @@ function draw() {
     }
   }
 
-  // 繪製棋子與手數
   const numFontSize = Math.max(8, Math.floor(step * 0.38));
   ctx.font = 'bold ' + numFontSize + 'px sans-serif';
   ctx.textAlign = 'center';
@@ -219,7 +240,6 @@ function draw() {
       ctx.lineWidth = 1;
       ctx.stroke();
 
-      // 若開啟「顯示手數」，在棋子上畫出數字
       if (showNumbers && moveNumGrid[y][x] > 0) {
         let isLast = (lastMove && lastMove.x === x && lastMove.y === y);
         ctx.fillStyle = isLast ? '#ff5252' : (c === 'B' ? '#f5f5f5' : '#111111');
@@ -228,7 +248,6 @@ function draw() {
     }
   }
 
-  // 若未開啟手數顯示，才在最後一手畫紅點（避免遮住數字）
   if (!showNumbers && lastMove && grid[lastMove.y] && grid[lastMove.y][lastMove.x] !== '.') {
     let px = pad + lastMove.x * step;
     let py = pad + lastMove.y * step;
@@ -237,10 +256,36 @@ function draw() {
     ctx.arc(px, py, Math.max(3, step * 0.14), 0, Math.PI * 2);
     ctx.fill();
   }
+
+  // 繪製手機觸控預覽落子準星
+  if (previewMove && grid[previewMove.y] && grid[previewMove.y][previewMove.x] === '.') {
+    let px = pad + previewMove.x * step;
+    let py = pad + previewMove.y * step;
+    let r = step * 0.44;
+
+    ctx.save();
+    ctx.globalAlpha = 0.55;
+    ctx.fillStyle = human === 'B' ? '#111111' : '#ffffff';
+    ctx.beginPath();
+    ctx.arc(px, py, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // 紅色定位準星線
+    ctx.strokeStyle = '#d32f2f';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(px - step * 0.6, py); ctx.lineTo(px + step * 0.6, py);
+    ctx.moveTo(px, py - step * 0.6); ctx.lineTo(px, py + step * 0.6);
+    ctx.stroke();
+  }
 }
 
 function updateLabels() {
   $('count').textContent = moves + ' \u624b';
+  if ($('capB')) $('capB').textContent = '\u25cf \u9ed1\u63d0 ' + capturedB + ' \u5b50';
+  if ($('capW')) $('capW').textContent = '\u25cb \u767d\u63d0 ' + capturedW + ' \u5b50';
+
   if (isReviewMode) {
     $('turn').textContent = '\u68cb\u8b5c\u5fa9\u76e4\u4e2d';
     if ($('reviewProgress')) {
@@ -268,6 +313,7 @@ async function api(path, data = {}) {
 
 function place(v, color) {
   let p = parseVertex(v);
+  previewMove = null;
   moves++;
   if (p) {
     grid[p.y][p.x] = color;
@@ -287,48 +333,7 @@ function place(v, color) {
 
 function lock(v) {
   busy = v;
-  ['new', 'undo', 'pass', 'score', 'resign', 'sgf', 'loadSgf', 'size', 'side', 'strength', 'komi'].forEach(id => {
+  ['new', 'undo', 'pass', 'score', 'resign', 'sgf', 'loadSgf', 'size', 'side', 'handicap', 'strength', 'komi'].forEach(id => {
     if ($(id)) $(id).disabled = v;
   });
 }
-
-function setPlayControlsDisabled(disabled) {
-  ['undo', 'pass', 'score', 'resign'].forEach(id => {
-    if ($(id)) $(id).disabled = disabled;
-  });
-}
-
-// --- 匯出並下載 SGF 棋譜 ---
-function downloadSGF() {
-  const sourceMoves = isReviewMode ? reviewMoves.map(m => ({
-    color: m.color,
-    vertex: m.pass ? 'pass' : coordName(m.x, m.y)
-  })) : moveRecords;
-
-  if (sourceMoves.length === 0) {
-    msg('\u76ee\u524d\u9084\u6c92\u6709\u843d\u5b50\u7d00\u9304\uff0c\u7121\u6cd5\u4e0b\u8f09\u68cb\u8b5c\u3002');
-    return;
-  }
-  const sgfLetters = 'abcdefghijklmnopqrs';
-  const now = new Date();
-  const dateStr = now.getFullYear() + '-' +
-    String(now.getMonth() + 1).padStart(2, '0') + '-' +
-    String(now.getDate()).padStart(2, '0');
-
-  const komiVal = $('komi') ? $('komi').value : '7.5';
-  const strengthText = $('strength') ? $('strength').value : 'normal';
-  const pb = human === 'B' ? 'Human' : 'KataGo (' + strengthText + ')';
-  const pw = human === 'W' ? 'Human' : 'KataGo (' + strengthText + ')';
-
-  let sgf = '(;FF[4]GM[1]CA[UTF-8]AP[MuqiGo:1.0]';
-  sgf += 'SZ[' + size + ']';
-  sgf += 'KM[' + komiVal + ']';
-  sgf += 'PB[' + pb + ']';
-  sgf += 'PW[' + pw + ']';
-  sgf += 'DT[' + dateStr + ']';
-  if (gameResult) sgf += 'RE[' + gameResult + ']';
-
-  for (const m of sourceMoves) {
-    let coord = '';
-    if (m.vertex && m.vertex.toLowerCase() !== 'pass') {
-      const p = parseVertex(m.vertex);
