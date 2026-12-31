@@ -1,19 +1,45 @@
 const canvas=document.getElementById('board'),ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id);
 let size=19,grid=[],human='B',busy=false,moves=0;
-let lastMove=null; // 新增：記錄最後一手座標 {x, y}
-let history=[];    // 新增：歷史狀態堆疊（供悔棋還原用）
+let lastMove=null;
+let history=[];
+let consecutivePasses=0; // 記錄連續虛手次數（連續兩次自動觸發終局數子）
+
+// --- 1. Web Audio API 合成木頭落子音效（免外部音檔） ---
+let audioCtx = null;
+function playStoneSound() {
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const now = audioCtx.currentTime;
+
+    // 模擬木頭敲擊的短促高頻與低頻共振
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(850, now);
+    osc.frequency.exponentialRampToValueAtTime(140, now + 0.045);
+
+    gain.gain.setValueAtTime(0.45, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + 0.055);
+  } catch (e) { /* 忽略不支援音效的瀏覽器錯誤 */ }
+}
 
 function blank(){
   grid=Array.from({length:size},()=>Array(size).fill('.'));
   moves=0;
   lastMove=null;
   history=[];
+  consecutivePasses=0;
   draw();
   updateLabels();
 }
 
-// 新增：儲存當下盤面快照（深拷貝）
 function saveSnapshot() {
   history.push({
     grid: grid.map(row => [...row]),
@@ -22,13 +48,13 @@ function saveSnapshot() {
   });
 }
 
-// 新增：還原上一個盤面快照
 function restoreSnapshot() {
   if (history.length === 0) return;
   const snap = history.pop();
   grid = snap.grid;
   moves = snap.moves;
   lastMove = snap.lastMove;
+  consecutivePasses = 0;
   draw();
   updateLabels();
 }
@@ -36,7 +62,7 @@ function restoreSnapshot() {
 function coordName(x,y){let letters='ABCDEFGHJKLMNOPQRST';return letters[x]+(size-y)}
 function parseVertex(v){if(!v||v.toLowerCase()==='pass')return null;let letters='ABCDEFGHJKLMNOPQRST',x=letters.indexOf(v[0].toUpperCase()),y=size-parseInt(v.slice(1),10);return x>=0&&y>=0&&x<size&&y<size?{x,y}:null}
 
-// 檢查並提掉無氣的對手死子
+// --- 2. 數氣與提子 ---
 function captureDeadStones(x, y, color) {
   const opp = color === 'B' ? 'W' : 'B';
   const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
@@ -57,8 +83,8 @@ function captureDeadStones(x, y, color) {
       const [cx, cy] = queue.shift();
       group.push([cx, cy]);
 
-      for (const [ddx, ddc] of dirs) {
-        const nnx = cx + ddx, nny = cy + ddc;
+      for (const [ddx, ddy] of dirs) {
+        const nnx = cx + ddx, nny = cy + ddy;
         if (nnx < 0 || nnx >= size || nny < 0 || nny >= size) continue;
 
         const cell = grid[nny][nnx];
@@ -83,23 +109,60 @@ function captureDeadStones(x, y, color) {
   }
 }
 
+// --- 3. 繪製棋盤（含四邊座標刻度與最後一手紅點） ---
 function draw(){
   let dpr=window.devicePixelRatio||1,css=Math.min(760,Math.max(300,canvas.parentElement.clientWidth));
   canvas.width=css*dpr;canvas.height=css*dpr;canvas.style.width=css+'px';canvas.style.height=css+'px';
   ctx.setTransform(dpr,0,0,dpr,0,0);
-  let w=css,pad=w/(size+1),step=(w-2*pad)/(size-1);
-  ctx.clearRect(0,0,w,w);ctx.fillStyle='#c99551';ctx.fillRect(0,0,w,w);
-  ctx.strokeStyle='#50351d';ctx.lineWidth=Math.max(1,w/650);
+
+  let w=css;
+  // 留出足夠的邊距給外圍座標刻度
+  let pad = w / (size + 1.6);
+  let step = (w - 2 * pad) / (size - 1);
+
+  ctx.clearRect(0,0,w,w);
+  ctx.fillStyle='#c99551';
+  ctx.fillRect(0,0,w,w);
+
+  // 畫棋盤格線
+  ctx.strokeStyle='#50351d';
+  ctx.lineWidth=Math.max(1,w/650);
   for(let i=0;i<size;i++){
     let p=pad+i*step;
     ctx.beginPath();ctx.moveTo(pad,p);ctx.lineTo(w-pad,p);ctx.stroke();
     ctx.beginPath();ctx.moveTo(p,pad);ctx.lineTo(p,w-pad);ctx.stroke();
   }
+
+  // 畫座標刻度 (A~T 與 1~19)
+  const letters = 'ABCDEFGHJKLMNOPQRST';
+  const fontSize = Math.max(9, Math.min(13, step * 0.36));
+  ctx.fillStyle = '#3e2712';
+  ctx.font = `bold ${fontSize}px sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  for (let i = 0; i < size; i++) {
+    let p = pad + i * step;
+    let colLabel = letters[i];
+    let rowLabel = String(size - i);
+
+    // 上下英文座標
+    ctx.fillText(colLabel, p, pad * 0.42);
+    ctx.fillText(colLabel, p, w - pad * 0.42);
+
+    // 左右數字座標
+    ctx.fillText(rowLabel, pad * 0.42, p);
+    ctx.fillText(rowLabel, w - pad * 0.42, p);
+  }
+
+  // 畫星位
   let stars=size===19?[3,9,15]:size===13?[3,6,9]:[2,4,6];
   ctx.fillStyle='#50351d';
   for(let x of stars)for(let y of stars){
     ctx.beginPath();ctx.arc(pad+x*step,pad+y*step,Math.max(2,w/180),0,Math.PI*2);ctx.fill();
   }
+
+  // 畫棋子
   for(let y=0;y<size;y++)for(let x=0;x<size;x++){
     let c=grid[y][x];if(c==='.')continue;
     let px=pad+x*step,py=pad+y*step,r=step*.44;
@@ -110,7 +173,7 @@ function draw(){
     ctx.strokeStyle=c==='B'?'#090909':'#777';ctx.lineWidth=1;ctx.stroke();
   }
 
-  // 新增：繪製最後一手紅點標記
+  // 畫最後一手紅點標記
   if (lastMove && grid[lastMove.y] && grid[lastMove.y][lastMove.x] !== '.') {
     let px = pad + lastMove.x * step;
     let py = pad + lastMove.y * step;
@@ -130,16 +193,49 @@ function place(v,color){
   if(p){
     grid[p.y][p.x]=color;
     captureDeadStones(p.x, p.y, color);
-    lastMove = { x: p.x, y: p.y }; // 更新最後一手座標
+    lastMove = { x: p.x, y: p.y };
+    consecutivePasses = 0;
+    playStoneSound(); // 播放落子音效
   } else {
-    lastMove = null; // 若為 pass 則不顯示紅點
+    lastMove = null;
   }
   moves++;
   draw();
   updateLabels();
 }
 
-function lock(v){busy=v;['new','undo','pass','size','side','strength','komi'].forEach(id=>$(id).disabled=v)}
+function lock(v){
+  busy=v;
+  ['new','undo','pass','score','size','side','strength','komi'].forEach(id=>{
+    if($(id)) $(id).disabled=v;
+  });
+}
+
+// --- 4. 終局數子與勝率估算 ---
+async function calculateScore() {
+  if (busy) return;
+  lock(true);
+  msg('KataGo 正在計算盤面目數與勝負，請稍候...');
+  try {
+    let r = await api('score');
+    // 根據目數差推算大致勝率顯示
+    let winRateHint = '';
+    if (r.score && (r.score.startsWith('B+') || r.score.startsWith('W+'))) {
+      let side = r.score[0] === 'B' ? '黑棋' : '白棋';
+      let pts = parseFloat(r.score.slice(2));
+      if (!isNaN(pts)) {
+        // 簡易勝率對照（圍棋領先 10 目以上通常勝率 >95%）
+        let pct = Math.min(99.5, Math.round(50 + pts * 4.5));
+        winRateHint = `（${side}估算勝率約 ${pct}%）`;
+      }
+    }
+    msg(`【終局判定】${r.scoreText} ${winRateHint}`);
+  } catch (e) {
+    msg('數子失敗：' + e.message);
+  } finally {
+    lock(false);
+  }
+}
 
 async function newGame(){
   lock(true);
@@ -161,24 +257,27 @@ async function newGame(){
 async function play(x,y){
   if(busy||grid[y][x]!=='.')return;
   let v=coordName(x,y);
-  saveSnapshot();        // 落子前先儲存快照（供悔棋或發生錯誤時還原）
-  place(v,human);        // 立即在畫面上顯示玩家的棋子與紅點，提升手感
+  saveSnapshot();
+  place(v,human);
   msg('你下 '+v+'；AI 思考中...');
   lock(true);
   try{
     let r=await api('move',{vertex:v});
-    if(r.aiMove&&r.aiMove.toLowerCase()!=='pass')place(r.aiMove,human==='B'?'W':'B');
-    else { lastMove=null; moves++; draw(); updateLabels(); }
-    msg('你下 '+v+'；AI '+r.aiMove);
+    if(r.aiMove&&r.aiMove.toLowerCase()!=='pass'){
+      place(r.aiMove,human==='B'?'W':'B');
+      msg('你下 '+v+'；AI '+r.aiMove);
+    } else {
+      lastMove=null; moves++; consecutivePasses++; draw(); updateLabels();
+      msg('你下 '+v+'；AI 選擇虛手（Pass）');
+    }
   }catch(e){
-    restoreSnapshot();   // 若為自殺禁著點或打劫被 KataGo 拒絕，自動退回落子前狀態
+    restoreSnapshot();
     msg('無法落子：'+e.message);
   }finally{
     lock(false);
   }
 }
 
-// 新增：真正的悔棋功能
 async function undoMove() {
   if (busy) return;
   if (history.length === 0) {
@@ -187,8 +286,8 @@ async function undoMove() {
   }
   lock(true);
   try {
-    await api('undo');   // 通知後端 KataGo 退回兩步（AI 一手 + 玩家一手）
-    restoreSnapshot();   // 還原玩家落子前的盤面、死子與紅點位置
+    await api('undo');
+    restoreSnapshot();
     msg('已悔棋，請重新落子。');
   } catch (e) {
     msg('悔棋失敗：' + e.message);
@@ -197,19 +296,39 @@ async function undoMove() {
   }
 }
 
-canvas.addEventListener('click',e=>{let rect=canvas.getBoundingClientRect(),pad=canvas.width/(window.devicePixelRatio||1)/(size+1),step=(canvas.width/(window.devicePixelRatio||1)-2*pad)/(size-1),x=Math.round((e.clientX-rect.left-pad)/step),y=Math.round((e.clientY-rect.top-pad)/step);if(x>=0&&y>=0&&x<size&&y<size)play(x,y)});
+// 點擊座標換算（配合新的邊距 pad 調整）
+canvas.addEventListener('click',e=>{
+  let rect=canvas.getBoundingClientRect();
+  let cssW = canvas.width/(window.devicePixelRatio||1);
+  let pad = cssW/(size+1.6);
+  let step = (cssW-2*pad)/(size-1);
+  let x=Math.round((e.clientX-rect.left-pad)/step);
+  let y=Math.round((e.clientY-rect.top-pad)/step);
+  if(x>=0&&y>=0&&x<size&&y<size)play(x,y);
+});
+
 $('new').onclick=newGame;
-$('undo').onclick=undoMove; // 綁定真正的悔棋函式
+$('undo').onclick=undoMove;
+if($('score')) $('score').onclick=calculateScore;
+
 $('pass').onclick=async()=>{
-  saveSnapshot(); // 虛手前也存快照，方便悔棋
+  saveSnapshot();
   lock(true);
   try{
     let r=await api('pass');
     lastMove=null;
     moves++;
-    if(r.aiMove&&r.aiMove.toLowerCase()!=='pass')place(r.aiMove,human==='B'?'W':'B');
-    else { moves++; draw(); updateLabels(); }
-    msg('你已虛手；AI '+r.aiMove);
+    consecutivePasses++;
+    if(r.aiMove&&r.aiMove.toLowerCase()!=='pass'){
+      place(r.aiMove,human==='B'?'W':'B');
+      msg('你已虛手；AI '+r.aiMove);
+    } else {
+      moves++; consecutivePasses++; draw(); updateLabels();
+      msg('雙方皆虛手，正在自動進行終局數子...');
+      lock(false);
+      await calculateScore(); // 雙方連續虛手自動結算勝負
+      return;
+    }
   }catch(e){
     restoreSnapshot();
     msg(e.message);
