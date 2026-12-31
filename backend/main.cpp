@@ -142,12 +142,36 @@ int main() {
             if(side!="B" && side!="W") throw std::runtime_error("human 必須是 B 或 W");
             boardSize=size; human=side; komi=j.value("komi",7.5); strength=j.value("strength",std::string("normal"));
             if(strength!="easy" && strength!="normal" && strength!="strong") strength="normal";
+           int handicap = j.value("handicap", 0);
             engine.command("boardsize "+std::to_string(boardSize));
             engine.command("clear_board");
             engine.command("komi "+std::to_string(komi));
             moveCount=0; gameOver=false;
+
+            // 若有設定讓子（2~9子），在對應星位擺上黑子，並由白棋先下
+            std::vector<std::string> hStones;
+            if (handicap >= 2 && handicap <= 9) {
+                std::string rawH = engine.command("fixed_handicap " + std::to_string(handicap));
+                std::string cleanH = trim(rawH);
+                if (!cleanH.empty() && cleanH[0] == '=') cleanH = trim(cleanH.substr(1));
+                std::istringstream iss(cleanH);
+                std::string hv;
+                while (iss >> hv) hStones.push_back(hv);
+            }
+
             std::string ai="";
-            if(human=="W"){ ai=aiMove(); ++moveCount; }
+            // 若玩家執白，或有讓子（讓子局固定白先），則由 AI 先下第一手
+            if (human == "W" || handicap >= 2) {
+                if (handicap >= 2 && human == "W") {
+                    // 玩家執白被讓子時，第一手輪到玩家下，AI 不需先下
+                } else {
+                    ai = aiMove();
+                    ++moveCount;
+                }
+            }
+            auto out=state("新棋局開始");
+            out["aiMove"]=ai;
+            out["handicapStones"]=hStones;
             auto out=state("新棋局開始"); out["aiMove"]=ai;
             res.set_content(out.dump(),"application/json");
         } catch(const std::exception& e){ res.status=400; res.set_content(json{{"ok",false},{"error",e.what()}}.dump(),"application/json"); }
