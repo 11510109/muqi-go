@@ -176,15 +176,42 @@ int main() {
             res.set_content(out.dump(),"application/json");
         } catch(const std::exception& e){ res.status=400; res.set_content(json{{"ok",false},{"error",e.what()}}.dump(),"application/json"); }
     });
-    svr.Post("/api/move", [](const httplib::Request& req, httplib::Response& res){
+    svr.Post("/api/new", [](const httplib::Request& req, httplib::Response& res){
         std::lock_guard<std::mutex> lock(gameMutex);
         try {
-            if(gameOver) throw std::runtime_error("本局已結束，請重新開始");
-            auto j=json::parse(req.body); std::string v=j.at("vertex").get<std::string>();
-            engine.command("play "+human+" "+v); ++moveCount;
-            std::string ai=aiMove(); ++moveCount;
-            if(ai=="pass") { /* pass is a valid engine move */ }
-            auto out=state("落子完成"); out["aiMove"]=ai;
+            auto j=json::parse(req.body);
+            int size=j.value("size",19); if(size!=9 && size!=13 && size!=19) throw std::runtime_error("棋盤大小必須是 9、13 或 19");
+            std::string side=j.value("human",std::string("B"));
+            if(side!="B" && side!="W") throw std::runtime_error("human 必須是 B 或 W");
+            boardSize=size; human=side; komi=j.value("komi",7.5); strength=j.value("strength",std::string("normal"));
+            if(strength!="easy" && strength!="normal" && strength!="strong") strength="normal";
+            
+            int handicap = j.value("handicap", 0);
+            engine.command("boardsize "+std::to_string(boardSize));
+            engine.command("clear_board");
+            engine.command("komi "+std::to_string(komi));
+            moveCount=0; gameOver=false;
+
+            std::vector<std::string> hStones;
+            if (handicap >= 2 && handicap <= 9) {
+                std::string rawH = engine.command("fixed_handicap " + std::to_string(handicap));
+                std::string cleanH = trim(rawH);
+                if (!cleanH.empty() && cleanH[0] == '=') cleanH = trim(cleanH.substr(1));
+                std::istringstream iss(cleanH);
+                std::string hv;
+                while (iss >> hv) hStones.push_back(hv);
+            }
+
+            std::string ai="";
+            if (human == "W" || handicap >= 2) {
+                if (!(handicap >= 2 && human == "W")) {
+                    ai = aiMove();
+                    ++moveCount;
+                }
+            }
+            auto out=state("新棋局開始");
+            out["aiMove"]=ai;
+            out["handicapStones"]=hStones;
             res.set_content(out.dump(),"application/json");
         } catch(const std::exception& e){ res.status=400; res.set_content(json{{"ok",false},{"error",e.what()}}.dump(),"application/json"); }
     });
