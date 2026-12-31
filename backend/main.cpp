@@ -83,43 +83,17 @@ static std::string gtpMove(const std::string& raw) {
     auto space=s.find(' '); if(space!=std::string::npos) s=s.substr(space+1);
     return trim(s);
 }
-static std::vector<std::string> getStones(const std::string& color) {
-    std::vector<std::string> stones;
-    try {
-        std::string raw = engine.command("list_stones " + color);
-        std::string s = trim(raw);
-        if (!s.empty() && s[0] == '=') s = trim(s.substr(1));
-        std::istringstream iss(s);
-        std::string v;
-        while (iss >> v) {
-            if (v != "None" && v != "none") stones.push_back(v);
-        }
-    } catch (...) {}
-    return stones;
-}
 static std::string aiMove() {
-    // 針對 Render 免費版 0.1 CPU 調整：大幅降低 visits 避免 HTTP 連線逾時
     int visits = strength=="easy" ? 5 : (strength=="strong" ? 30 : 12);
     try {
         engine.command("kata-set-param maxVisits " + std::to_string(visits));
-    } catch (...) {
-        // 若引擎不支援動態修改參數則忽略，改由 gtp.cfg 預設值控制
-    }
+    } catch (...) {}
     return gtpMove(engine.command("genmove " + (human=="B" ? std::string("W") : std::string("B"))));
 }
 static json state(const std::string& message="") {
-    return {
-        {"ok", true},
-        {"message", message},
-        {"size", boardSize},
-        {"human", human},
-        {"strength", strength},
-        {"gameOver", gameOver},
-        {"moves", moveCount},
-        {"blackStones", getStones("B")},
-        {"whiteStones", getStones("W")}
-    };
+    return {{"ok",true},{"message",message},{"size",boardSize},{"human",human},{"strength",strength},{"gameOver",gameOver},{"moves",moveCount}};
 }
+
 int main() {
     const char* bin=std::getenv("KATAGO_BIN");
     const char* model=std::getenv("KATAGO_MODEL");
@@ -133,49 +107,7 @@ int main() {
     svr.Get("/api/health", [](const httplib::Request&, httplib::Response& res){
         res.set_content(R"({"ok":true,"engine":"KataGo"})","application/json");
     });
-    svr.Post("/api/new", [](const httplib::Request& req, httplib::Response& res){
-        std::lock_guard<std::mutex> lock(gameMutex);
-        try {
-            auto j=json::parse(req.body);
-            int size=j.value("size",19); if(size!=9 && size!=13 && size!=19) throw std::runtime_error("棋盤大小必須是 9、13 或 19");
-            std::string side=j.value("human",std::string("B"));
-            if(side!="B" && side!="W") throw std::runtime_error("human 必須是 B 或 W");
-            boardSize=size; human=side; komi=j.value("komi",7.5); strength=j.value("strength",std::string("normal"));
-            if(strength!="easy" && strength!="normal" && strength!="strong") strength="normal";
-           int handicap = j.value("handicap", 0);
-            engine.command("boardsize "+std::to_string(boardSize));
-            engine.command("clear_board");
-            engine.command("komi "+std::to_string(komi));
-            moveCount=0; gameOver=false;
 
-            // 若有設定讓子（2~9子），在對應星位擺上黑子，並由白棋先下
-            std::vector<std::string> hStones;
-            if (handicap >= 2 && handicap <= 9) {
-                std::string rawH = engine.command("fixed_handicap " + std::to_string(handicap));
-                std::string cleanH = trim(rawH);
-                if (!cleanH.empty() && cleanH[0] == '=') cleanH = trim(cleanH.substr(1));
-                std::istringstream iss(cleanH);
-                std::string hv;
-                while (iss >> hv) hStones.push_back(hv);
-            }
-
-            std::string ai="";
-            // 若玩家執白，或有讓子（讓子局固定白先），則由 AI 先下第一手
-            if (human == "W" || handicap >= 2) {
-                if (handicap >= 2 && human == "W") {
-                    // 玩家執白被讓子時，第一手輪到玩家下，AI 不需先下
-                } else {
-                    ai = aiMove();
-                    ++moveCount;
-                }
-            }
-          
-            out["aiMove"]=ai;
-            out["handicapStones"]=hStones;
-            auto out=state("新棋局開始"); out["aiMove"]=ai;
-            res.set_content(out.dump(),"application/json");
-        } catch(const std::exception& e){ res.status=400; res.set_content(json{{"ok",false},{"error",e.what()}}.dump(),"application/json"); }
-    });
     svr.Post("/api/new", [](const httplib::Request& req, httplib::Response& res){
         std::lock_guard<std::mutex> lock(gameMutex);
         try {
@@ -215,6 +147,19 @@ int main() {
             res.set_content(out.dump(),"application/json");
         } catch(const std::exception& e){ res.status=400; res.set_content(json{{"ok",false},{"error",e.what()}}.dump(),"application/json"); }
     });
+
+    svr.Post("/api/move", [](const httplib::Request& req, httplib::Response& res){
+        std::lock_guard<std::mutex> lock(gameMutex);
+        try {
+            if(gameOver) throw std::runtime_error("本局已結束，請重新開始");
+            auto j=json::parse(req.body); std::string v=j.at("vertex").get<std::string>();
+            engine.command("play "+human+" "+v); ++moveCount;
+            std::string ai=aiMove(); ++moveCount;
+            auto out=state("落子完成"); out["aiMove"]=ai;
+            res.set_content(out.dump(),"application/json");
+        } catch(const std::exception& e){ res.status=400; res.set_content(json{{"ok",false},{"error",e.what()}}.dump(),"application/json"); }
+    });
+
     svr.Post("/api/pass", [](const httplib::Request&, httplib::Response& res){
         std::lock_guard<std::mutex> lock(gameMutex);
         try {
@@ -224,6 +169,7 @@ int main() {
             res.set_content(out.dump(),"application/json");
         } catch(const std::exception& e){ res.status=400; res.set_content(json{{"ok",false},{"error",e.what()}}.dump(),"application/json"); }
     });
+
     svr.Post("/api/undo", [](const httplib::Request&, httplib::Response& res){
         std::lock_guard<std::mutex> lock(gameMutex);
         try {
@@ -234,15 +180,12 @@ int main() {
             res.set_content(state("已悔棋").dump(),"application/json");
         } catch(const std::exception& e){ res.status=400; res.set_content(json{{"ok",false},{"error",e.what()}}.dump(),"application/json"); }
     });
-     // 新增：終局數子（呼叫 KataGo 計算目前盤面勝負）
+
     svr.Post("/api/score", [](const httplib::Request&, httplib::Response& res){
         std::lock_guard<std::mutex> lock(gameMutex);
         try {
-            // 執行 KataGo 終局計算
             std::string raw = engine.command("final_score");
-            std::string score = gtpMove(raw); // 例如回傳 "B+2.5" 或 "W+1.5"
-            
-            // 將英文結果轉為好懂的中文說明
+            std::string score = gtpMove(raw);
             std::string desc = score;
             if (score.size() >= 3 && (score[0] == 'B' || score[0] == 'W') && score[1] == '+') {
                 std::string side = (score[0] == 'B') ? "黑棋" : "白棋";
@@ -252,7 +195,6 @@ int main() {
             } else if (score == "0" || score == "Draw") {
                 desc = "和棋";
             }
-
             json out = state("終局計算完成：" + desc);
             out["score"] = score;
             out["scoreText"] = desc;
@@ -262,6 +204,11 @@ int main() {
             res.set_content(json{{"ok", false}, {"error", e.what()}}.dump(), "application/json");
         }
     });
+
+    int port=8080; if(const char* p=std::getenv("PORT")) port=std::atoi(p);
+    std::cout<<"Go server listening on 0.0.0.0:"<<port<<"\n";
+    svr.listen("0.0.0.0",port);
+}
     int port=8080; if(const char* p=std::getenv("PORT")) port=std::atoi(p);
     std::cout<<"Go server listening on 0.0.0.0:"<<port<<"\n";
     svr.listen("0.0.0.0",port);
