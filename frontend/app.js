@@ -1,12 +1,18 @@
 const canvas = document.getElementById('board'), ctx = canvas.getContext('2d');
 const $ = id => document.getElementById(id);
-let size = 19, grid = [], human = 'B', busy = false, moves = 0;
+let size = 19, grid = [], moveNumGrid = [], human = 'B', busy = false, moves = 0;
 let lastMove = null;
 let history = [];
-let moveRecords = []; // 新增：記錄完整對局著法 [{color: 'B'|'W', vertex: 'D4'|'pass'}]
-let gameResult = '';  // 新增：記錄終局結果（例如 'B+3.5' 或 'W+R'）
+let moveRecords = [];
+let gameResult = '';
 let consecutivePasses = 0;
 let isGameOver = false;
+let showNumbers = false;
+
+// SGF 復盤模式狀態
+let isReviewMode = false;
+let reviewMoves = []; // [{color: 'B'|'W', x: number, y: number, pass: boolean}]
+let reviewIndex = 0;
 
 let audioCtx = null;
 function playStoneSound() {
@@ -28,15 +34,22 @@ function playStoneSound() {
   } catch (e) {}
 }
 
-function blank() {
+function resetBoardArrays() {
   grid = Array.from({ length: size }, () => Array(size).fill('.'));
+  moveNumGrid = Array.from({ length: size }, () => Array(size).fill(0));
   moves = 0;
   lastMove = null;
+}
+
+function blank() {
+  resetBoardArrays();
   history = [];
   moveRecords = [];
   gameResult = '';
   consecutivePasses = 0;
   isGameOver = false;
+  isReviewMode = false;
+  if ($('reviewBar')) $('reviewBar').classList.remove('active');
   draw();
   updateLabels();
 }
@@ -44,6 +57,7 @@ function blank() {
 function saveSnapshot() {
   history.push({
     grid: grid.map(row => [...row]),
+    moveNumGrid: moveNumGrid.map(row => [...row]),
     moves: moves,
     lastMove: lastMove ? { ...lastMove } : null,
     recordLen: moveRecords.length
@@ -54,9 +68,10 @@ function restoreSnapshot() {
   if (history.length === 0) return;
   const snap = history.pop();
   grid = snap.grid;
+  moveNumGrid = snap.moveNumGrid;
   moves = snap.moves;
   lastMove = snap.lastMove;
-  moveRecords.length = snap.recordLen; // 悔棋時同步裁切棋譜紀錄
+  moveRecords.length = snap.recordLen;
   gameResult = '';
   consecutivePasses = 0;
   draw();
@@ -117,6 +132,7 @@ function captureDeadStones(x, y, color) {
     if (liberties === 0) {
       for (const [gx, gy] of group) {
         grid[gy][gx] = '.';
+        moveNumGrid[gy][gx] = 0;
       }
     }
   }
@@ -124,7 +140,7 @@ function captureDeadStones(x, y, color) {
 
 function draw() {
   let dpr = window.devicePixelRatio || 1;
-  let css = Math.min(760, Math.max(300, canvas.parentElement.clientWidth));
+  let css = Math.min(760, Math.max(280, canvas.parentElement.clientWidth));
   canvas.width = css * dpr;
   canvas.height = css * dpr;
   canvas.style.width = css + 'px';
@@ -174,6 +190,12 @@ function draw() {
     }
   }
 
+  // 繪製棋子與手數
+  const numFontSize = Math.max(8, Math.floor(step * 0.38));
+  ctx.font = 'bold ' + numFontSize + 'px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       let c = grid[y][x];
@@ -196,10 +218,18 @@ function draw() {
       ctx.strokeStyle = c === 'B' ? '#090909' : '#777';
       ctx.lineWidth = 1;
       ctx.stroke();
+
+      // 若開啟「顯示手數」，在棋子上畫出數字
+      if (showNumbers && moveNumGrid[y][x] > 0) {
+        let isLast = (lastMove && lastMove.x === x && lastMove.y === y);
+        ctx.fillStyle = isLast ? '#ff5252' : (c === 'B' ? '#f5f5f5' : '#111111');
+        ctx.fillText(String(moveNumGrid[y][x]), px, py + 0.5);
+      }
     }
   }
 
-  if (lastMove && grid[lastMove.y] && grid[lastMove.y][lastMove.x] !== '.') {
+  // 若未開啟手數顯示，才在最後一手畫紅點（避免遮住數字）
+  if (!showNumbers && lastMove && grid[lastMove.y] && grid[lastMove.y][lastMove.x] !== '.') {
     let px = pad + lastMove.x * step;
     let py = pad + lastMove.y * step;
     ctx.fillStyle = '#e53935';
@@ -211,7 +241,14 @@ function draw() {
 
 function updateLabels() {
   $('count').textContent = moves + ' \u624b';
-  $('turn').textContent = human === 'B' ? '\u4f60\u57f7\u9ed1\u68cb' : '\u4f60\u57f7\u767d\u68cb';
+  if (isReviewMode) {
+    $('turn').textContent = '\u68cb\u8b5c\u5fa9\u76e4\u4e2d';
+    if ($('reviewProgress')) {
+      $('reviewProgress').textContent = reviewIndex + ' / ' + reviewMoves.length + ' \u624b';
+    }
+  } else {
+    $('turn').textContent = human === 'B' ? '\u4f60\u57f7\u9ed1\u68cb' : '\u4f60\u57f7\u767d\u68cb';
+  }
 }
 
 function msg(s) {
@@ -231,8 +268,10 @@ async function api(path, data = {}) {
 
 function place(v, color) {
   let p = parseVertex(v);
+  moves++;
   if (p) {
     grid[p.y][p.x] = color;
+    moveNumGrid[p.y][p.x] = moves;
     captureDeadStones(p.x, p.y, color);
     lastMove = { x: p.x, y: p.y };
     consecutivePasses = 0;
@@ -242,14 +281,13 @@ function place(v, color) {
     lastMove = null;
     moveRecords.push({ color, vertex: 'pass' });
   }
-  moves++;
   draw();
   updateLabels();
 }
 
 function lock(v) {
   busy = v;
-  ['new', 'undo', 'pass', 'score', 'resign', 'sgf', 'size', 'side', 'strength', 'komi'].forEach(id => {
+  ['new', 'undo', 'pass', 'score', 'resign', 'sgf', 'loadSgf', 'size', 'side', 'strength', 'komi'].forEach(id => {
     if ($(id)) $(id).disabled = v;
   });
 }
@@ -260,9 +298,14 @@ function setPlayControlsDisabled(disabled) {
   });
 }
 
-// --- 匯出並下載標準 SGF 棋譜 ---
+// --- 匯出並下載 SGF 棋譜 ---
 function downloadSGF() {
-  if (moveRecords.length === 0) {
+  const sourceMoves = isReviewMode ? reviewMoves.map(m => ({
+    color: m.color,
+    vertex: m.pass ? 'pass' : coordName(m.x, m.y)
+  })) : moveRecords;
+
+  if (sourceMoves.length === 0) {
     msg('\u76ee\u524d\u9084\u6c92\u6709\u843d\u5b50\u7d00\u9304\uff0c\u7121\u6cd5\u4e0b\u8f09\u68cb\u8b5c\u3002');
     return;
   }
@@ -283,53 +326,9 @@ function downloadSGF() {
   sgf += 'PB[' + pb + ']';
   sgf += 'PW[' + pw + ']';
   sgf += 'DT[' + dateStr + ']';
-  if (gameResult) {
-    sgf += 'RE[' + gameResult + ']';
-  }
+  if (gameResult) sgf += 'RE[' + gameResult + ']';
 
-  for (const m of moveRecords) {
+  for (const m of sourceMoves) {
     let coord = '';
     if (m.vertex && m.vertex.toLowerCase() !== 'pass') {
       const p = parseVertex(m.vertex);
-      if (p) {
-        coord = sgfLetters[p.x] + sgfLetters[p.y];
-      }
-    }
-    sgf += ';' + m.color + '[' + coord + ']';
-  }
-  sgf += ')';
-
-  const blob = new Blob([sgf], { type: 'application/x-go-sgf;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'muqi-go-' + size + 'x' + size + '-' + dateStr + '.sgf';
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-  msg('\u5df2\u4e0b\u8f09 SGF \u68cb\u8b5c\u6a94\u6848\u3002');
-}
-
-async function calculateScore() {
-  if (busy || isGameOver) return;
-  lock(true);
-  msg('KataGo \u6b63\u5728\u8a08\u7b97\u76e4\u9762\u76ee\u6578\u8207\u52dd\u8ca0\uff0c\u8acb\u7a0d\u5019...');
-  try {
-    let r = await api('score');
-    if (r.score) gameResult = r.score;
-    let winRateHint = '';
-    if (r.score && (r.score.startsWith('B+') || r.score.startsWith('W+'))) {
-      let side = r.score[0] === 'B' ? '\u9ed1\u68cb' : '\u767d\u68cb';
-      let pts = parseFloat(r.score.slice(2));
-      if (!isNaN(pts)) {
-        let pct = Math.min(99.5, Math.round(50 + pts * 4.5));
-        winRateHint = '\uff08' + side + '\u4f30\u7b97\u52dd\u7387\u7d04 ' + pct + '%\uff09';
-      }
-    }
-    msg('\u3010\u7d42\u5c40\u5224\u5b9a\u3011' + r.scoreText + ' ' + winRateHint);
-  } catch (e) {
-    msg('\u6578\u5b50\u5931\u6557\uff1a' + e.message);
-  } finally {
-  if (busy || isGameOver) return;
-  if (history.length === 0) {
