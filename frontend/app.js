@@ -3,6 +3,8 @@ const $ = id => document.getElementById(id);
 let size = 19, grid = [], human = 'B', busy = false, moves = 0;
 let lastMove = null;
 let history = [];
+let moveRecords = []; // 新增：記錄完整對局著法 [{color: 'B'|'W', vertex: 'D4'|'pass'}]
+let gameResult = '';  // 新增：記錄終局結果（例如 'B+3.5' 或 'W+R'）
 let consecutivePasses = 0;
 let isGameOver = false;
 
@@ -31,6 +33,8 @@ function blank() {
   moves = 0;
   lastMove = null;
   history = [];
+  moveRecords = [];
+  gameResult = '';
   consecutivePasses = 0;
   isGameOver = false;
   draw();
@@ -41,7 +45,8 @@ function saveSnapshot() {
   history.push({
     grid: grid.map(row => [...row]),
     moves: moves,
-    lastMove: lastMove ? { ...lastMove } : null
+    lastMove: lastMove ? { ...lastMove } : null,
+    recordLen: moveRecords.length
   });
 }
 
@@ -51,6 +56,8 @@ function restoreSnapshot() {
   grid = snap.grid;
   moves = snap.moves;
   lastMove = snap.lastMove;
+  moveRecords.length = snap.recordLen; // 悔棋時同步裁切棋譜紀錄
+  gameResult = '';
   consecutivePasses = 0;
   draw();
   updateLabels();
@@ -229,9 +236,11 @@ function place(v, color) {
     captureDeadStones(p.x, p.y, color);
     lastMove = { x: p.x, y: p.y };
     consecutivePasses = 0;
+    moveRecords.push({ color, vertex: v });
     playStoneSound();
   } else {
     lastMove = null;
+    moveRecords.push({ color, vertex: 'pass' });
   }
   moves++;
   draw();
@@ -240,7 +249,7 @@ function place(v, color) {
 
 function lock(v) {
   busy = v;
-  ['new', 'undo', 'pass', 'score', 'resign', 'size', 'side', 'strength', 'komi'].forEach(id => {
+  ['new', 'undo', 'pass', 'score', 'resign', 'sgf', 'size', 'side', 'strength', 'komi'].forEach(id => {
     if ($(id)) $(id).disabled = v;
   });
 }
@@ -251,12 +260,64 @@ function setPlayControlsDisabled(disabled) {
   });
 }
 
+// --- 匯出並下載標準 SGF 棋譜 ---
+function downloadSGF() {
+  if (moveRecords.length === 0) {
+    msg('\u76ee\u524d\u9084\u6c92\u6709\u843d\u5b50\u7d00\u9304\uff0c\u7121\u6cd5\u4e0b\u8f09\u68cb\u8b5c\u3002');
+    return;
+  }
+  const sgfLetters = 'abcdefghijklmnopqrs';
+  const now = new Date();
+  const dateStr = now.getFullYear() + '-' +
+    String(now.getMonth() + 1).padStart(2, '0') + '-' +
+    String(now.getDate()).padStart(2, '0');
+
+  const komiVal = $('komi') ? $('komi').value : '7.5';
+  const strengthText = $('strength') ? $('strength').value : 'normal';
+  const pb = human === 'B' ? 'Human' : 'KataGo (' + strengthText + ')';
+  const pw = human === 'W' ? 'Human' : 'KataGo (' + strengthText + ')';
+
+  let sgf = '(;FF[4]GM[1]CA[UTF-8]AP[MuqiGo:1.0]';
+  sgf += 'SZ[' + size + ']';
+  sgf += 'KM[' + komiVal + ']';
+  sgf += 'PB[' + pb + ']';
+  sgf += 'PW[' + pw + ']';
+  sgf += 'DT[' + dateStr + ']';
+  if (gameResult) {
+    sgf += 'RE[' + gameResult + ']';
+  }
+
+  for (const m of moveRecords) {
+    let coord = '';
+    if (m.vertex && m.vertex.toLowerCase() !== 'pass') {
+      const p = parseVertex(m.vertex);
+      if (p) {
+        coord = sgfLetters[p.x] + sgfLetters[p.y];
+      }
+    }
+    sgf += ';' + m.color + '[' + coord + ']';
+  }
+  sgf += ')';
+
+  const blob = new Blob([sgf], { type: 'application/x-go-sgf;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'muqi-go-' + size + 'x' + size + '-' + dateStr + '.sgf';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  msg('\u5df2\u4e0b\u8f09 SGF \u68cb\u8b5c\u6a94\u6848\u3002');
+}
+
 async function calculateScore() {
   if (busy || isGameOver) return;
   lock(true);
   msg('KataGo \u6b63\u5728\u8a08\u7b97\u76e4\u9762\u76ee\u6578\u8207\u52dd\u8ca0\uff0c\u8acb\u7a0d\u5019...');
   try {
     let r = await api('score');
+    if (r.score) gameResult = r.score;
     let winRateHint = '';
     if (r.score && (r.score.startsWith('B+') || r.score.startsWith('W+'))) {
       let side = r.score[0] === 'B' ? '\u9ed1\u68cb' : '\u767d\u68cb';
@@ -270,73 +331,5 @@ async function calculateScore() {
   } catch (e) {
     msg('\u6578\u5b50\u5931\u6557\uff1a' + e.message);
   } finally {
-    lock(false);
-    if (isGameOver) setPlayControlsDisabled(true);
-  }
-}
-
-function resignGame() {
-  if (busy || isGameOver) return;
-  if (!confirm('\u78ba\u5b9a\u8981\u6295\u5b50\u8a8d\u8f38\u55ce\uff1f')) return;
-  isGameOver = true;
-  setPlayControlsDisabled(true);
-  let winner = human === 'B' ? '\u767d\u68cb\uff08AI\uff09' : '\u9ed1\u68cb\uff08AI\uff09';
-  msg('\u3010\u68cb\u5c40\u7d50\u675f\u3011\u4f60\u5df2\u6295\u5b50\u8a8d\u8f38\uff0c' + winner + '\u4e2d\u76e4\u52dd\u3002\u8acb\u6309\u300c\u958b\u59cb\u65b0\u68cb\u5c40\u300d\u91cd\u65b0\u5c0d\u5f08\u3002');
-}
-
-async function newGame() {
-  lock(true);
-  try {
-    size = +$('size').value;
-    human = $('side').value;
-    blank();
-    let r = await api('new', {
-      size,
-      human,
-      strength: $('strength').value,
-      komi: +$('komi').value
-    });
-    if (r.aiMove && r.aiMove.toLowerCase() !== 'pass') {
-      place(r.aiMove, human === 'B' ? 'W' : 'B');
-    }
-    msg('\u65b0\u68cb\u5c40\u958b\u59cb\u3002\u8f2a\u5230\u4f60\u843d\u5b50\u3002');
-    $('status').textContent = 'KataGo \u5df2\u9023\u7dda';
-  } catch (e) {
-    msg(e.message);
-    $('status').textContent = '\u5f15\u64ce\u932f\u8aa4';
-  } finally {
-    lock(false);
-  }
-}
-
-async function play(x, y) {
-  if (busy || isGameOver || grid[y][x] !== '.') return;
-  let v = coordName(x, y);
-  saveSnapshot();
-  place(v, human);
-  msg('\u4f60\u4e0b ' + v + '\uff1bAI \u601d\u8003\u4e2d...');
-  lock(true);
-  try {
-    let r = await api('move', { vertex: v });
-    if (r.aiMove && r.aiMove.toLowerCase() !== 'pass') {
-      place(r.aiMove, human === 'B' ? 'W' : 'B');
-      msg('\u4f60\u4e0b ' + v + '\uff1bAI ' + r.aiMove);
-    } else {
-      lastMove = null;
-      moves++;
-      consecutivePasses++;
-      draw();
-      updateLabels();
-      msg('\u4f60\u4e0b ' + v + '\uff1bAI \u9078\u64c7\u865b\u624b\uff08Pass\uff09');
-    }
-  } catch (e) {
-    restoreSnapshot();
-    msg('\u7121\u6cd5\u843d\u5b50\uff1a' + e.message);
-  } finally {
-    lock(false);
-  }
-}
-
-async function undoMove() {
   if (busy || isGameOver) return;
   if (history.length === 0) {
