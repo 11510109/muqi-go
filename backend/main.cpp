@@ -84,8 +84,13 @@ static std::string gtpMove(const std::string& raw) {
     return trim(s);
 }
 static std::string aiMove() {
-    int visits = strength=="easy" ? 80 : (strength=="strong" ? 1200 : 350);
-    engine.command("kata-set-param maxVisits " + std::to_string(visits));
+    // 針對 Render 免費版 0.1 CPU 調整：大幅降低 visits 避免 HTTP 連線逾時
+    int visits = strength=="easy" ? 5 : (strength=="strong" ? 30 : 12);
+    try {
+        engine.command("kata-set-param maxVisits " + std::to_string(visits));
+    } catch (...) {
+        // 若引擎不支援動態修改參數則忽略，改由 gtp.cfg 預設值控制
+    }
     return gtpMove(engine.command("genmove " + (human=="B" ? std::string("W") : std::string("B"))));
 }
 static json state(const std::string& message="") {
