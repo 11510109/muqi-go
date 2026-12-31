@@ -83,6 +83,20 @@ static std::string gtpMove(const std::string& raw) {
     auto space=s.find(' '); if(space!=std::string::npos) s=s.substr(space+1);
     return trim(s);
 }
+static std::vector<std::string> getStones(const std::string& color) {
+    std::vector<std::string> stones;
+    try {
+        std::string raw = engine.command("list_stones " + color);
+        std::string s = trim(raw);
+        if (!s.empty() && s[0] == '=') s = trim(s.substr(1));
+        std::istringstream iss(s);
+        std::string v;
+        while (iss >> v) {
+            if (v != "None" && v != "none") stones.push_back(v);
+        }
+    } catch (...) {}
+    return stones;
+}
 static std::string aiMove() {
     // 針對 Render 免費版 0.1 CPU 調整：大幅降低 visits 避免 HTTP 連線逾時
     int visits = strength=="easy" ? 5 : (strength=="strong" ? 30 : 12);
@@ -94,7 +108,17 @@ static std::string aiMove() {
     return gtpMove(engine.command("genmove " + (human=="B" ? std::string("W") : std::string("B"))));
 }
 static json state(const std::string& message="") {
-    return {{"ok",true},{"message",message},{"size",boardSize},{"human",human},{"strength",strength},{"gameOver",gameOver},{"moves",moveCount}};
+    return {
+        {"ok", true},
+        {"message", message},
+        {"size", boardSize},
+        {"human", human},
+        {"strength", strength},
+        {"gameOver", gameOver},
+        {"moves", moveCount},
+        {"blackStones", getStones("B")},
+        {"whiteStones", getStones("W")}
+    };
 }
 int main() {
     const char* bin=std::getenv("KATAGO_BIN");
