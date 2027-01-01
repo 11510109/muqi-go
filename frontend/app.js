@@ -1118,3 +1118,183 @@ buildBoardAtStep = function(stepIndex) {
     sliderMaxLabel.textContent = total + ' 手';
   };
 })();
+// ===== 局後覆盤：整盤勝率折線圖模組 =====
+(function attachWinrateChart() {
+  const bar = document.getElementById('customReviewBar');
+  if (!bar) return;
+
+  let winHistory = []; // 儲存每一手的黑方勝率 (0 ~ 1)
+  let isScanning = false;
+
+  // 1. 建立折線圖容器與「繪製整盤勝率曲線」按鈕
+  const chartBox = document.createElement('div');
+  chartBox.style.cssText = `
+    width: 100%; margin-top: 8px; padding: 8px; background: #fffdf9;
+    border: 1px solid #d7ccc8; border-radius: 8px; box-sizing: border-box;
+  `;
+
+  chartBox.innerHTML = `
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 8px; flex-wrap: wrap;">
+      <button id="btnScanWinrate" style="
+        padding: 4px 12px; background: #6a1b9a; color: #fff; border: none;
+        border-radius: 5px; font-size: 13px; font-weight: bold; cursor: pointer;
+      ">📈 繪製整盤勝率折線圖</button>
+      <span id="winChartHint" style="font-size: 12px; color: #5d4037;">點擊折線圖任意位置可直接跳轉到該手</span>
+    </div>
+    <canvas id="winrateCanvas" style="width: 100%; height: 110px; display: block; cursor: crosshair; background: #faf3e8; border-radius: 5px;"></canvas>
+  `;
+
+  // 插入在拉條（sliderWrap）的上方
+  bar.insertBefore(chartBox, bar.firstChild);
+
+  const wCanvas = document.getElementById('winrateCanvas');
+  const wCtx = wCanvas.getContext('2d');
+  const btnScan = document.getElementById('btnScanWinrate');
+  const hintLabel = document.getElementById('winChartHint');
+
+  // 2. 繪製折線圖函式
+  function drawWinrateChart() {
+    const dpr = window.devicePixelRatio || 1;
+    const rect = wCanvas.getBoundingClientRect();
+    const cssW = Math.max(260, rect.width || 600);
+    const cssH = 110;
+    wCanvas.width = cssW * dpr;
+    wCanvas.height = cssH * dpr;
+    wCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    wCtx.clearRect(0, 0, cssW, cssH);
+
+    // 畫 50% 均勢虛線
+    wCtx.strokeStyle = '#bcaaa4';
+    wCtx.lineWidth = 1;
+    wCtx.setLineDash([4, 4]);
+    wCtx.beginPath();
+    wCtx.moveTo(0, cssH / 2);
+    wCtx.lineTo(cssW, cssH / 2);
+    wCtx.stroke();
+    wCtx.setLineDash([]);
+
+    // 標示 100% 黑 / 50% / 0% 白
+    wCtx.fillStyle = '#8d6e63';
+    wCtx.font = '10px sans-serif';
+    wCtx.fillText('黑 100%', 4, 11);
+    wCtx.fillText('50%', 4, cssH / 2 - 3);
+    wCtx.fillText('白 100%', 4, cssH - 4);
+
+    const total = Array.isArray(reviewMoves) ? reviewMoves.length : 0;
+    if (total === 0) return;
+
+    // 畫當前手數垂直紅線游標
+    const curX = (reviewIndex / total) * cssW;
+    wCtx.strokeStyle = 'rgba(211, 47, 47, 0.75)';
+    wCtx.lineWidth = 1.5;
+    wCtx.beginPath();
+    wCtx.moveTo(curX, 0);
+    wCtx.lineTo(curX, cssH);
+    wCtx.stroke();
+
+    if (winHistory.length === 0) return;
+
+    // 畫黑方勝率折線
+    wCtx.strokeStyle = '#1b5e20';
+    wCtx.lineWidth = 2;
+    wCtx.beginPath();
+    winHistory.forEach((bWin, idx) => {
+      if (bWin === null || bWin === undefined) return;
+      const x = (idx / total) * cssW;
+      const y = (1 - bWin) * (cssH - 12) + 6;
+      if (idx === 0) wCtx.moveTo(x, y);
+      else wCtx.lineTo(x, y);
+    });
+    wCtx.stroke();
+
+    // 畫資料點與暴跌點（單手勝率波動超過 15% 標紅點）
+    winHistory.forEach((bWin, idx) => {
+      if (bWin === null || bWin === undefined) return;
+      const x = (idx / total) * cssW;
+      const y = (1 - bWin) * (cssH - 12) + 6;
+      const prev = idx > 0 ? winHistory[idx - 1] : bWin;
+      const isBlunder = Math.abs(bWin - prev) >= 0.15;
+
+      wCtx.fillStyle = isBlunder ? '#d32f2f' : '#2e7d32';
+      wCtx.beginPath();
+      wCtx.arc(x, y, isBlunder ? 3.5 : 2, 0, Math.PI * 2);
+      wCtx.fill();
+    });
+  }
+
+  // 3. 點擊折線圖任意位置，直接跳轉到該手數
+  wCanvas.addEventListener('click', (e) => {
+    if (!isReviewMode || !reviewMoves || reviewMoves.length === 0) return;
+    const rect = wCanvas.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    reviewIndex = Math.round(ratio * reviewMoves.length);
+    buildBoardAtStep(reviewIndex);
+  });
+
+  // 4. 一鍵掃描整盤棋勝率曲線
+  btnScan.addEventListener('click', async () => {
+    if (!isReviewMode || isScanning || busy) return;
+    const total = reviewMoves.length;
+    if (total === 0) return;
+
+    isScanning = true;
+    btnScan.disabled = true;
+    winHistory = new Array(total + 1).fill(null);
+
+    try {
+      const km = parseFloat($('komi') ? $('komi').value : 7.5);
+      // 若手數超過 60 手，每隔 2 手取樣一次，兼顧速度與 Render 免費方案穩定性
+      const stepStride = total > 60 ? 2 : 1;
+
+      for (let i = 0; i <= total; i += stepStride) {
+        if (!isReviewMode) break;
+        hintLabel.textContent = `正在分析勝率曲線：${i} / ${total} 手...`;
+        const res = await api('review_step', {
+          size,
+          komi: km,
+          handicapStones: handicapStones || [],
+          moves: reviewMoves.slice(0, i),
+          allMoves: reviewMoves
+        });
+        winHistory[i] = res.blackWin;
+        // 若是跳步取樣，中間點先用線性插值補齊讓折線連續
+        if (stepStride === 2 && i >= 2 && winHistory[i - 2] !== null) {
+          winHistory[i - 1] = (winHistory[i - 2] + res.blackWin) / 2;
+        }
+        drawWinrateChart();
+      }
+
+      // 確保最後一手有精準數值
+      if (winHistory[total] === null && isReviewMode) {
+        const resLast = await api('review_step', {
+          size,
+          komi: km,
+          handicapStones: handicapStones || [],
+          moves: reviewMoves,
+          allMoves: reviewMoves
+        });
+        winHistory[total] = resLast.blackWin;
+        drawWinrateChart();
+      }
+
+      hintLabel.textContent = '✅ 繪製完成！紅點為勝率劇烈波動處，點擊折線可直接跳轉';
+    } catch (e) {
+      hintLabel.textContent = '分析中斷：' + e.message;
+    } finally {
+      isScanning = false;
+      btnScan.disabled = false;
+    }
+  });
+
+  // 5. 切換覆盤手數或視窗縮放時，自動重繪紅線游標
+  const _origBuildForChart = buildBoardAtStep;
+  buildBoardAtStep = function(stepIndex) {
+    _origBuildForChart(stepIndex);
+    drawWinrateChart();
+  };
+
+  window.addEventListener('resize', () => {
+    if (isReviewMode) drawWinrateChart();
+  });
+})();
