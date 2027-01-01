@@ -652,10 +652,25 @@ draw = function() {
 
   ctx.save();
   for (let y = 0; y < size; y++) {
+   // 攔截原本的 draw()，只在「空點」疊加點空方塊，不蓋住棋子
+const _origDrawForTerritory = draw;
+draw = function() {
+  _origDrawForTerritory();
+  if (!showTerritory || !territoryGrid || territoryGrid.length !== size * size) return;
+
+  let dpr = window.devicePixelRatio || 1;
+  let w = canvas.width / dpr;
+  let pad = w / (size + 1.6);
+  let step = (w - 2 * pad) / (size - 1);
+
+  ctx.save();
+  for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      // KataGo ownership: 負值為黑領地，正值為白領地（範圍 -1 到 1）
+      // ✅ 只要這格已經有棋子，就跳過不畫方塊，避免蓋住棋子
+      if (grid[y][x] !== '.') continue;
+
       let val = territoryGrid[y * size + x];
-      if (Math.abs(val) < 0.35) continue; // 過濾尚未確定的中立地帶
+      if (Math.abs(val) < 0.35) continue;
 
       let px = pad + x * step;
       let py = pad + y * step;
@@ -670,6 +685,9 @@ draw = function() {
       ctx.lineWidth = 1;
       ctx.strokeRect(px - boxSize / 2, py - boxSize / 2, boxSize, boxSize);
     }
+  }
+  ctx.restore();
+};
   }
   ctx.restore();
 };
