@@ -339,3 +339,154 @@ function lock(v) {
     if ($(id)) $(id).disabled = v;
   });
 }
+async function newGame() {
+  if (busy || isReviewMode) return;
+  lock(true);
+  msg('正在建立新棋局...');
+  try {
+    size = parseInt($('size') ? $('size').value : 19, 10);
+    human = $('side') ? $('side').value : 'B';
+    let handicap = parseInt($('handicap') ? $('handicap').value : 0, 10);
+    let strength = $('strength') ? $('strength').value : 'normal';
+    let komi = parseFloat($('komi') ? $('komi').value : 7.5);
+
+    blank();
+    let res = await api('new', { size, human, handicap, strength, komi });
+
+    if (res.handicapStones && res.handicapStones.length > 0) {
+      res.handicapStones.forEach(v => {
+        let p = parseVertex(v);
+        if (p) grid[p.y][p.x] = 'B';
+      });
+      draw();
+    }
+
+    if (res.aiMove) {
+      let aiColor = human === 'B' ? 'W' : 'B';
+      place(res.aiMove, aiColor);
+    }
+    msg(res.message || '新棋局開始');
+  } catch (e) {
+    msg('錯誤：' + e.message);
+  } finally {
+    lock(false);
+  }
+}
+
+async function handleBoardClick(e) {
+  if (busy || isGameOver || isReviewMode) return;
+  let rect = canvas.getBoundingClientRect();
+  let clientX = e.touches ? e.touches.clientX : e.clientX;
+  let clientY = e.touches ? e.touches.clientY : e.clientY;
+  let mx = clientX - rect.left;
+  let my = clientY - rect.top;
+
+  let w = rect.width;
+  let pad = w / (size + 1.6);
+  let step = (w - 2 * pad) / (size - 1);
+
+  let x = Math.round((mx - pad) / step);
+  let y = Math.round((my - pad) / step);
+  if (x < 0 || x >= size || y < 0 || y >= size) return;
+  if (grid[y][x] !== '.') return;
+
+  if (isTouchDevice) {
+    if (!previewMove || previewMove.x !== x || previewMove.y !== y) {
+      previewMove = { x, y };
+      draw();
+      msg('再次點擊同一位置確認落子');
+      return;
+    }
+  }
+
+  let v = coordName(x, y);
+  lock(true);
+  saveSnapshot();
+  place(v, human);
+  msg('AI 思考中...');
+
+  try {
+    let res = await api('move', { vertex: v });
+    if (res.aiMove) {
+      let aiColor = human === 'B' ? 'W' : 'B';
+      if (res.aiMove.toLowerCase() === 'resign') {
+        isGameOver = true;
+        msg('AI 認輸，你獲勝了！');
+      } else {
+        place(res.aiMove, aiColor);
+        msg('輪到你落子');
+      }
+    }
+  } catch (e) {
+    restoreSnapshot();
+    msg('落子失敗：' + e.message);
+  } finally {
+    lock(false);
+  }
+}
+
+canvas.addEventListener('click', handleBoardClick);
+window.addEventListener('resize', draw);
+
+if ($('new')) $('new').addEventListener('click', newGame);
+
+if ($('pass')) $('pass').addEventListener('click', async () => {
+  if (busy || isGameOver || isReviewMode) return;
+  lock(true);
+  saveSnapshot();
+  place('pass', human);
+  msg('你選擇虛手，AI 思考中...');
+  try {
+    let res = await api('pass');
+    if (res.aiMove) {
+      let aiColor = human === 'B' ? 'W' : 'B';
+      place(res.aiMove, aiColor);
+      msg(res.aiMove.toLowerCase() === 'pass' ? '雙方皆虛手，可按「計算勝負」' : 'AI 落子完成');
+    }
+  } catch (e) {
+    restoreSnapshot();
+    msg('錯誤：' + e.message);
+  } finally {
+    lock(false);
+  }
+});
+
+if ($('undo')) $('undo').addEventListener('click', async () => {
+  if (busy || moves === 0 || isReviewMode) return;
+  lock(true);
+  try {
+    await api('undo');
+    restoreSnapshot();
+    isGameOver = false;
+    msg('已悔棋');
+  } catch (e) {
+    msg('悔棋失敗：' + e.message);
+  } finally {
+    lock(false);
+  }
+});
+
+if ($('score')) $('score').addEventListener('click', async () => {
+  if (busy || isReviewMode) return;
+  lock(true);
+  msg('正在計算終局勝負...');
+  try {
+    let res = await api('score');
+    isGameOver = true;
+    msg(res.scoreText || res.message);
+  } catch (e) {
+    msg('計算失敗：' + e.message);
+  } finally {
+    lock(false);
+  }
+});
+
+if ($('resign')) $('resign').addEventListener('click', () => {
+  if (busy || isGameOver || isReviewMode) return;
+  isGameOver = true;
+  msg('你已認輸，本局結束');
+});
+
+// 網頁載入後自動初始化棋盤並開始新局
+blank();
+newGame();
