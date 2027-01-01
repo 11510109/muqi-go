@@ -247,7 +247,7 @@ int main() {
             res.set_content(json{{"ok", false}, {"error", e.what()}}.dump(), "application/json");
         }
     });
-請謹慎使用程式碼。
+
 
    
     int port=8080; if(const char* p=std::getenv("PORT")) port=std::atoi(p);
