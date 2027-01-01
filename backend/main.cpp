@@ -221,14 +221,9 @@ int main() {
                 line = trim(line);
                 if (line.empty()) continue;
                 if (line.rfind("whiteWin", 0) == 0) {
-                    std::istringstream ls(line);
-                    std::string k; ls >> k >> whiteWin;
+                    std::istringstream ls(line); std::string k; ls >> k >> whiteWin;
                 } else if (line.rfind("whiteLead", 0) == 0) {
-                    std::istringstream ls(line);
-                    std::string k; ls >> k >> whiteLead;
+                    std::istringstream ls(line); std::string k; ls >> k >> whiteLead;
                 } else if (line.rfind("whiteOwnership", 0) == 0) {
                     readingOwnership = true;
-    int port=8080; if(const char* p=std::getenv("PORT")) port=std::atoi(p);
-    std::cout<<"Go server listening on 0.0.0.0:"<<port<<"\n";
-    svr.listen("0.0.0.0",port);
-}
+                } else if (readingOwnership) {
