@@ -202,7 +202,9 @@ function draw() {
     ctx.fillText(rowLabel, w - pad * 0.42, p);
   }
 
-  let stars = size === 19 ? [3, 9, 15] : size === 13 ? [3, 6, 9] :;
+ let stars =;
+  if (size === 19) stars =;
+  else if (size === 13) stars =;
   ctx.fillStyle = '#50351d';
   for (let x of stars) {
     for (let y of stars) {
