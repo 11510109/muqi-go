@@ -204,6 +204,50 @@ int main() {
             res.set_content(json{{"ok", false}, {"error", e.what()}}.dump(), "application/json");
         }
     });
+ svr.Post("/api/analyze", [](const httplib::Request&, httplib::Response& res){
+        std::lock_guard<std::mutex> lock(gameMutex);
+        try {
+            std::string raw = engine.command("kata-raw-nn 0");
+            std::istringstream iss(raw);
+            std::string line;
+            double whiteWin = 0.5, whiteLead = 0.0;
+            std::vector<double> ownership;
+            bool readingOwnership = false;
+
+            while (std::getline(iss, line)) {
+                line = trim(line);
+                if (line.empty()) continue;
+                if (line.rfind("whiteWin", 0) == 0) {
+                    std::istringstream ls(line);
+                    std::string k; ls >> k >> whiteWin;
+                } else if (line.rfind("whiteLead", 0) == 0) {
+                    std::istringstream ls(line);
+                    std::string k; ls >> k >> whiteLead;
+                } else if (line.rfind("whiteOwnership", 0) == 0) {
+                    readingOwnership = true;
+                } else if (readingOwnership) {
+                    if (std::isalpha(static_cast<unsigned char>(line[0]))) {
+                        readingOwnership = false;
+                    } else {
+                        std::istringstream ls(line);
+                        double val;
+                        while (ls >> val) ownership.push_back(val);
+                    }
+                }
+            }
+
+            json out = state("局勢分析完成");
+            out["blackWin"] = 1.0 - whiteWin;
+            out["whiteWin"] = whiteWin;
+            out["blackLead"] = -whiteLead;
+            out["ownership"] = ownership; // 正值代表白空，負值代表黑空
+            res.set_content(out.dump(), "application/json");
+        } catch(const std::exception& e) {
+            res.status = 400;
+            res.set_content(json{{"ok", false}, {"error", e.what()}}.dump(), "application/json");
+        }
+    });
+請謹慎使用程式碼。
 
    
     int port=8080; if(const char* p=std::getenv("PORT")) port=std::atoi(p);
