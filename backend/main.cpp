@@ -4,6 +4,8 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <signal.h>
+#include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -13,7 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-#include <algorithm>
+
 using json = nlohmann::json;
 
 class GtpEngine {
@@ -204,7 +206,8 @@ int main() {
             res.set_content(json{{"ok", false}, {"error", e.what()}}.dump(), "application/json");
         }
     });
- svr.Post("/api/analyze", [](const httplib::Request&, httplib::Response& res){
+
+    svr.Post("/api/analyze", [](const httplib::Request&, httplib::Response& res){
         std::lock_guard<std::mutex> lock(gameMutex);
         try {
             std::string raw = engine.command("kata-raw-nn 0");
@@ -225,130 +228,6 @@ int main() {
                     std::string k; ls >> k >> whiteLead;
                 } else if (line.rfind("whiteOwnership", 0) == 0) {
                     readingOwnership = true;
-                } else if (readingOwnership) {
-                    if (std::isalpha(static_cast<unsigned char>(line[0]))) {
-                        readingOwnership = false;
-                    } else {
-                        std::istringstream ls(line);
-                        double val;
-                        while (ls >> val) ownership.push_back(val);
-                    }
-                }
-            }
-svr.Post("/api/review_step", [](const httplib::Request& req, httplib::Response& res){
-        std::lock_guard<std::mutex> lock(gameMutex);
-        try {
-            auto j = json::parse(req.body);
-            int sz = j.value("size", boardSize);
-            double km = j.value("komi", komi);
-            auto hStones = j.value("handicapStones", std::vector<std::string>{});
-            auto stepMoves = j.value("moves", std::vector<json>{});
-            auto allMoves = j.value("allMoves", std::vector<json>{});
-
-            // 1. 重建指定歷史步數的盤面
-            engine.command("boardsize " + std::to_string(sz));
-            engine.command("clear_board");
-            engine.command("komi " + std::to_string(km));
-            for (const auto& hs : hStones) {
-                engine.command("play B " + hs);
-            }
-            for (const auto& m : stepMoves) {
-                std::string c = m.value("color", "B");
-                std::string v = m.value("vertex", "pass");
-                engine.command("play " + c + " " + v);
-            }
-
-            // 2. 用 kata-raw-nn 0 取得該步的勝率、目數差與網路推薦選點 (policy)
-            std::string raw = engine.command("kata-raw-nn 0");
-            std::istringstream iss(raw);
-            std::string line;
-            double whiteWin = 0.5, whiteLead = 0.0;
-            std::vector<double> policy;
-            bool readingPolicy = false;
-
-            while (std::getline(iss, line)) {
-                line = trim(line);
-                if (line.empty()) continue;
-                if (line.rfind("whiteWin", 0) == 0) {
-                    std::istringstream ls(line); std::string k; ls >> k >> whiteWin;
-                } else if (line.rfind("whiteLead", 0) == 0) {
-                    std::istringstream ls(line); std::string k; ls >> k >> whiteLead;
-                } else if (line.rfind("policy", 0) == 0 && line.rfind("policyPass", 0) != 0) {
-                    readingPolicy = true;
-                } else if (readingPolicy) {
-                    if (std::isalpha(static_cast<unsigned char>(line[0]))) {
-                        readingPolicy = false;
-                    } else {
-                        std::istringstream ls(line);
-                        std::string tok;
-                        while (ls >> tok) {
-                            if (tok == "NAN" || tok == "nan" || tok == "-nan") policy.push_back(-1.0);
-                            else {
-                                try { policy.push_back(std::stod(tok)); } catch (...) { policy.push_back(-1.0); }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 找出機率最高的前 3 個推薦選點
-            std::vector<std::pair<double, int>> cands;
-            for (int i = 0; i < (int)policy.size() && i < sz * sz; ++i) {
-                if (policy[i] > 0.01) cands.push_back({policy[i], i});
-            }
-            std::sort(cands.rbegin(), cands.rend());
-
-            const std::string letters = "ABCDEFGHJKLMNOPQRST";
-            json topMoves = json::array();
-            for (int i = 0; i < std::min(3, (int)cands.size()); ++i) {
-                int idx = cands[i].second;
-                int x = idx % sz;
-                int y = idx / sz;
-                std::string coord = std::string(1, letters[x]) + std::to_string(sz - y);
-                topMoves.push_back({
-                    {"vertex", coord},
-                    {"prob", cands[i].first}
-                });
-            }
-
-            // 3. 算完後立刻把 KataGo 恢復成原本完整對局進度，不影響繼續下棋
-            engine.command("boardsize " + std::to_string(boardSize));
-            engine.command("clear_board");
-            engine.command("komi " + std::to_string(komi));
-            for (const auto& hs : hStones) {
-                engine.command("play B " + hs);
-            }
-            for (const auto& m : allMoves) {
-                std::string c = m.value("color", "B");
-                std::string v = m.value("vertex", "pass");
-                engine.command("play " + c + " " + v);
-            }
-
-            json out = state("覆盤單步分析完成");
-            out["blackWin"] = 1.0 - whiteWin;
-            out["whiteWin"] = whiteWin;
-            out["blackLead"] = -whiteLead;
-            out["topMoves"] = topMoves;
-            res.set_content(out.dump(), "application/json");
-        } catch(const std::exception& e) {
-            res.status = 400;
-            res.set_content(json{{"ok", false}, {"error", e.what()}}.dump(), "application/json");
-        }
-    });
-            json out = state("局勢分析完成");
-            out["blackWin"] = 1.0 - whiteWin;
-            out["whiteWin"] = whiteWin;
-            out["blackLead"] = -whiteLead;
-            out["ownership"] = ownership; // 正值代表白空，負值代表黑空
-            res.set_content(out.dump(), "application/json");
-        } catch(const std::exception& e) {
-            res.status = 400;
-            res.set_content(json{{"ok", false}, {"error", e.what()}}.dump(), "application/json");
-        }
-    });
-
-
-   
     int port=8080; if(const char* p=std::getenv("PORT")) port=std::atoi(p);
     std::cout<<"Go server listening on 0.0.0.0:"<<port<<"\n";
     svr.listen("0.0.0.0",port);
