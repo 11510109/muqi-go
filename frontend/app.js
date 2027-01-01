@@ -773,3 +773,161 @@ draw = function() {
     draw();
   });
 })();
+// ===== 局後覆盤模組（免改後端） =====
+let savedGameState = null;
+
+function buildBoardAtStep(stepIndex) {
+  grid = Array.from({ length: size }, () => Array(size).fill('.'));
+  moveNumGrid = Array.from({ length: size }, () => Array(size).fill(0));
+  capturedB = 0;
+  capturedW = 0;
+  lastMove = null;
+  moves = 0;
+
+  // 若本局有讓子，先放回讓子黑棋
+  if (Array.isArray(handicapStones) && handicapStones.length > 0) {
+    handicapStones.forEach(v => {
+      let p = parseVertex(v);
+      if (p) grid[p.y][p.x] = 'B';
+    });
+  }
+
+  for (let i = 0; i < stepIndex; i++) {
+    const rec = reviewMoves[i];
+    moves++;
+    const p = parseVertex(rec.vertex);
+    if (p) {
+      grid[p.y][p.x] = rec.color;
+      moveNumGrid[p.y][p.x] = moves;
+      captureDeadStones(p.x, p.y, rec.color);
+      lastMove = { x: p.x, y: p.y };
+    } else {
+      lastMove = null;
+    }
+  }
+
+  draw();
+  updateLabels();
+  const prog = document.getElementById('revProgress');
+  if (prog) prog.textContent = `${stepIndex} / ${reviewMoves.length} 手`;
+}
+
+function enterReviewMode() {
+  if (isReviewMode) return;
+  if (!moveRecords || moveRecords.length === 0) {
+    msg('目前還沒有棋譜可以覆盤');
+    return;
+  }
+
+  // 備份目前對局狀態，退出覆盤時可完整還原
+  savedGameState = {
+    grid: grid.map(r => [...r]),
+    moveNumGrid: moveNumGrid.map(r => [...r]),
+    moves,
+    lastMove: lastMove ? { ...lastMove } : null,
+    capturedB,
+    capturedW,
+    showNumbers
+  };
+
+  isReviewMode = true;
+  showNumbers = true; // 覆盤時自動開啟手數顯示
+  reviewMoves = moveRecords.map(m => ({ ...m }));
+  reviewIndex = reviewMoves.length;
+
+  const bar = document.getElementById('customReviewBar');
+  if (bar) bar.style.display = 'flex';
+  buildBoardAtStep(reviewIndex);
+  msg('已進入覆盤模式，可使用下方按鈕逐步檢視棋局');
+}
+
+function exitReviewMode() {
+  if (!isReviewMode) return;
+  isReviewMode = false;
+
+  if (savedGameState) {
+    grid = savedGameState.grid;
+    moveNumGrid = savedGameState.moveNumGrid;
+    moves = savedGameState.moves;
+    lastMove = savedGameState.lastMove;
+    capturedB = savedGameState.capturedB;
+    capturedW = savedGameState.capturedW;
+    showNumbers = savedGameState.showNumbers;
+    savedGameState = null;
+  }
+
+  const bar = document.getElementById('customReviewBar');
+  if (bar) bar.style.display = 'none';
+  draw();
+  updateLabels();
+  msg('已退出覆盤模式');
+}
+
+// 自動建立覆盤按鈕與控制列
+(function initReviewUI() {
+  const wrap = document.createElement('div');
+  wrap.style.cssText = `
+    max-width: 760px; margin: 10px auto; padding: 10px 14px;
+    background: #fdf8f0; border: 1.5px solid #c99551; border-radius: 10px;
+    font-family: sans-serif; color: #3e2712;
+  `;
+
+  wrap.innerHTML = `
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;">
+      <div style="display: flex; gap: 8px;">
+        <button id="btnEnterReview" style="
+          padding: 6px 14px; background: #1565c0; color: #fff; border: none;
+          border-radius: 6px; font-weight: bold; cursor: pointer;
+        ">🔍 局後覆盤</button>
+        <button id="btnToggleNum" style="
+          padding: 6px 12px; background: #6d4c41; color: #fff; border: none;
+          border-radius: 6px; font-weight: bold; cursor: pointer;
+        ">🔢 顯示手數</button>
+      </div>
+      <span style="font-size: 13px; color: #5d4037;">支援鍵盤左右方向鍵 ← → 切換手數</span>
+    </div>
+
+    <div id="customReviewBar" style="
+      display: none; margin-top: 10px; padding-top: 10px; border-top: 1px dashed #c99551;
+      flex-wrap: wrap; gap: 6px; align-items: center; justify-content: center;
+    ">
+      <button id="revFirst" style="padding: 5px 10px; border-radius: 5px; border: 1px solid #8d5b2c; background: #fff; cursor: pointer;">⏮ 開局</button>
+      <button id="revPrev5" style="padding: 5px 10px; border-radius: 5px; border: 1px solid #8d5b2c; background: #fff; cursor: pointer;">⏪ -5手</button>
+      <button id="revPrev"  style="padding: 5px 12px; border-radius: 5px; border: 1px solid #8d5b2c; background: #fff; font-weight: bold; cursor: pointer;">◀ 上一手</button>
+      <span id="revProgress" style="min-width: 90px; text-align: center; font-weight: bold; font-size: 14px;">0 / 0 手</span>
+      <button id="revNext"  style="padding: 5px 12px; border-radius: 5px; border: 1px solid #8d5b2c; background: #fff; font-weight: bold; cursor: pointer;">下一手 ▶</button>
+      <button id="revNext5" style="padding: 5px 10px; border-radius: 5px; border: 1px solid #8d5b2c; background: #fff; cursor: pointer;">+5手 ⏩</button>
+      <button id="revLast"  style="padding: 5px 10px; border-radius: 5px; border: 1px solid #8d5b2c; background: #fff; cursor: pointer;">終局 ⏭</button>
+      <button id="revExit"  style="padding: 5px 12px; border-radius: 5px; border: none; background: #c62828; color: #fff; font-weight: bold; cursor: pointer; margin-left: 6px;">退出覆盤</button>
+    </div>
+  `;
+
+  const anchor = document.getElementById('analysisPanel') || canvas.parentElement;
+  anchor.insertAdjacentElement('afterend', wrap);
+
+  document.getElementById('btnEnterReview').onclick = enterReviewMode;
+  document.getElementById('btnToggleNum').onclick = () => {
+    showNumbers = !showNumbers;
+    draw();
+  };
+
+  document.getElementById('revFirst').onclick = () => { reviewIndex = 0; buildBoardAtStep(reviewIndex); };
+  document.getElementById('revPrev5').onclick = () => { reviewIndex = Math.max(0, reviewIndex - 5); buildBoardAtStep(reviewIndex); };
+  document.getElementById('revPrev').onclick  = () => { reviewIndex = Math.max(0, reviewIndex - 1); buildBoardAtStep(reviewIndex); };
+  document.getElementById('revNext').onclick  = () => { reviewIndex = Math.min(reviewMoves.length, reviewIndex + 1); buildBoardAtStep(reviewIndex); };
+  document.getElementById('revNext5').onclick = () => { reviewIndex = Math.min(reviewMoves.length, reviewIndex + 5); buildBoardAtStep(reviewIndex); };
+  document.getElementById('revLast').onclick  = () => { reviewIndex = reviewMoves.length; buildBoardAtStep(reviewIndex); };
+  document.getElementById('revExit').onclick  = exitReviewMode;
+
+  // 支援鍵盤左右鍵快速覆盤
+  window.addEventListener('keydown', (e) => {
+    if (!isReviewMode) return;
+    if (e.key === 'ArrowLeft') {
+      reviewIndex = Math.max(0, reviewIndex - 1);
+      buildBoardAtStep(reviewIndex);
+    } else if (e.key === 'ArrowRight') {
+      reviewIndex = Math.min(reviewMoves.length, reviewIndex + 1);
+      buildBoardAtStep(reviewIndex);
+    }
+  });
+})();
