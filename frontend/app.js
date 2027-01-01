@@ -931,3 +931,175 @@ function exitReviewMode() {
     }
   });
 })();
+// ===== AI 覆盤抓戰犯與推薦選點模組 =====
+let aiBestCandidates = []; // [{vertex: 'Q16', prob: 0.45}, ...]
+
+// 攔截 draw()，在覆盤時畫出 AI 推薦選點圓圈
+const _origDrawForReviewAI = draw;
+draw = function() {
+  _origDrawForReviewAI();
+  if (!isReviewMode || !aiBestCandidates || aiBestCandidates.length === 0) return;
+
+  let dpr = window.devicePixelRatio || 1;
+  let w = canvas.width / dpr;
+  let pad = w / (size + 1.6);
+  let step = (w - 2 * pad) / (size - 1);
+  const colors = ['#00c853', '#2979ff', '#ff9100']; // 第1選綠、第2選藍、第3選橘
+
+  ctx.save();
+  aiBestCandidates.forEach((item, idx) => {
+    const p = parseVertex(item.vertex);
+    if (!p || grid[p.y][p.x] !== '.') return;
+    const px = pad + p.x * step;
+    const py = pad + p.y * step;
+    const r = step * 0.40;
+
+    ctx.beginPath();
+    ctx.arc(px, py, r, 0, Math.PI * 2);
+    ctx.fillStyle = idx === 0 ? 'rgba(0, 200, 83, 0.28)' : 'rgba(41, 121, 255, 0.18)';
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = colors[idx] || '#00c853';
+    ctx.stroke();
+
+    ctx.fillStyle = '#111';
+    ctx.font = 'bold ' + Math.max(10, Math.floor(step * 0.34)) + 'px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(idx + 1), px, py);
+  });
+  ctx.restore();
+};
+
+// 切換覆盤手數時，自動清除上一步的推薦圓圈
+const _origBuildBoardAtStep = buildBoardAtStep;
+buildBoardAtStep = function(stepIndex) {
+  aiBestCandidates = [];
+  _origBuildBoardAtStep(stepIndex);
+  const diagBox = document.getElementById('aiReviewDiagText');
+  if (diagBox) {
+    diagBox.textContent = stepIndex > 0
+      ? `第 ${stepIndex} 手（${reviewMoves[stepIndex - 1].color === 'B' ? '黑' : '白'} ${reviewMoves[stepIndex - 1].vertex}）：點擊「AI 診斷此步」抓戰犯`
+      : '開局盤面：點擊「AI 診斷此步」查看 AI 第一手推薦';
+  }
+};
+
+// 在覆盤工具列加上「AI 診斷此步」按鈕與診斷結果列
+(function attachAIReviewControls() {
+  const bar = document.getElementById('customReviewBar');
+  if (!bar) return;
+
+  const btnDiag = document.createElement('button');
+  btnDiag.id = 'btnAiDiagStep';
+  btnDiag.textContent = '🤖 AI 診斷此步';
+  btnDiag.style.cssText = `
+    padding: 5px 12px; border-radius: 5px; border: none;
+    background: #2e7d32; color: #fff; font-weight: bold; cursor: pointer; margin-left: 6px;
+  `;
+  bar.appendChild(btnDiag);
+
+  const diagRow = document.createElement('div');
+  diagRow.id = 'aiReviewDiagText';
+  diagRow.style.cssText = `
+    width: 100%; margin-top: 8px; padding: 8px 10px; background: #efe4d2;
+    border-radius: 6px; font-size: 13.5px; font-weight: bold; color: #3e2712; text-align: center;
+  `;
+  diagRow.textContent = '切換到想檢討的手數後，點擊「🤖 AI 診斷此步」';
+  bar.appendChild(diagRow);
+
+  btnDiag.addEventListener('click', async () => {
+    if (!isReviewMode || busy) return;
+    btnDiag.disabled = true;
+    diagRow.textContent = 'KataGo 正在比對實戰選點與 AI 最佳解...';
+
+    try {
+      const km = parseFloat($('komi') ? $('komi').value : 7.5);
+      // 取得「落這一手之前」的歷史棋步，分析當時應該下哪裡
+      const targetIdx = reviewIndex > 0 ? reviewIndex - 1 : 0;
+      const prevMoves = reviewMoves.slice(0, targetIdx);
+
+      const res = await api('review_step', {
+        size,
+        komi: km,
+        handicapStones: handicapStones || [],
+        moves: prevMoves,
+        allMoves: reviewMoves
+      });
+
+      aiBestCandidates = res.topMoves || [];
+      buildBoardAtStep(targetIdx); // 退回落子前一刻的盤面顯示推薦選點
+      aiBestCandidates = res.topMoves || [];
+      draw();
+
+      const bPct = (res.blackWin * 100).toFixed(1);
+      const wPct = (res.whiteWin * 100).toFixed(1);
+      const bestStr = aiBestCandidates.length > 0
+        ? aiBestCandidates.map((m, i) => `第${i + 1}選 ${m.vertex} (${(m.prob * 100).toFixed(0)}%)`).join('、')
+        : '無明顯推薦點';
+
+      if (reviewIndex > 0) {
+        const played = reviewMoves[targetIdx];
+        const sideName = played.color === 'B' ? '黑棋' : '白棋';
+        const isHit = aiBestCandidates.some(m => m.vertex.toUpperCase() === played.vertex.toUpperCase());
+        const verdict = isHit ? '✅ 實戰與 AI 英雄所見略同！' : `⚠️ 實戰下在 ${played.vertex}（可能是問題手）`;
+        diagRow.innerHTML = `
+          <div>第 ${reviewIndex} 手（${sideName}）前局勢：黑勝率 ${bPct}% ｜ 白勝率 ${wPct}%</div>
+          <div style="margin-top: 4px; color: ${isHit ? '#1b5e20' : '#c62828'};">${verdict}</div>
+          <div style="margin-top: 4px; color: #1565c0;">AI 推薦選點：${bestStr}</div>
+        `;
+      } else {
+        diagRow.innerHTML = `開局 AI 推薦選點：${bestStr}`;
+      }
+    } catch (e) {
+      diagRow.textContent = '診斷失敗：' + e.message;
+    } finally {
+      btnDiag.disabled = false;
+    }
+  });
+})();
+// ===== 限制局勢分析、點空與覆盤僅限「對局結束後」使用 =====
+(function enforcePostGameOnly() {
+  const restrictedIds = ['btnAnalyze', 'btnTerritory', 'btnEnterReview'];
+
+  function syncAnalysisLockState() {
+    const canUse = (isGameOver === true);
+    restrictedIds.forEach(id => {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      btn.style.opacity = canUse ? '1' : '0.45';
+      btn.style.cursor = canUse ? 'pointer' : 'not-allowed';
+      btn.title = canUse ? '' : '為維持對局公平性，此功能僅限對局結束或投子後使用';
+    });
+  }
+
+  // 攔截點擊事件（捕獲階段），若尚未終局直接阻擋並提示
+  restrictedIds.forEach(id => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    btn.addEventListener('click', (e) => {
+      if (!isGameOver) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        msg('⚠️ 對局進行中無法使用分析與覆盤，請先完成對局或投子！');
+      }
+    }, true);
+  });
+
+  // 監聽按鈕狀態與畫面更新，自動同步鎖定/解鎖外觀
+  const _origUpdateLabelsForLock = updateLabels;
+  updateLabels = function() {
+    _origUpdateLabelsForLock();
+    syncAnalysisLockState();
+  };
+
+  // 若玩家按「認輸」時原本程式沒把 isGameOver 設為 true，確保強制設為 true 並解鎖
+  if ($('resign')) {
+    $('resign').addEventListener('click', () => {
+      isGameOver = true;
+      syncAnalysisLockState();
+    });
+  }
+
+  // 初始化時先鎖定
+  syncAnalysisLockState();
+})();
