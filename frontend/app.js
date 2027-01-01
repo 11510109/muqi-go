@@ -1298,3 +1298,93 @@ buildBoardAtStep = function(stepIndex) {
     if (isReviewMode) drawWinrateChart();
   });
 })();
+// ===== 1. 勝率折線圖自訂顏色與高度模組 =====
+(function enhanceWinrateChartStyle() {
+  const wCanvas = document.getElementById('winrateCanvas');
+  const btnScan = document.getElementById('btnScanWinrate');
+  if (!wCanvas || !btnScan) return;
+
+  let lineColor = '#1b5e20'; // 預設深綠色
+  let chartHeight = 130;     // 預設高度 (px)
+  wCanvas.style.height = chartHeight + 'px';
+
+  // 在「繪製整盤勝率折線圖」按鈕旁邊加入顏色與高度控制項
+  const ctrlWrap = document.createElement('div');
+  ctrlWrap.style.cssText = 'display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #3e2712;';
+  ctrlWrap.innerHTML = `
+    <label style="display:flex;align-items:center;gap:3px;cursor:pointer;">
+      線色：<input id="winLineColor" type="color" value="${lineColor}" style="width:22px;height:20px;border:none;padding:0;cursor:pointer;background:none;">
+    </label>
+    <label style="display:flex;align-items:center;gap:3px;">
+      高度：<select id="winChartHeight" style="padding:2px 4px;border-radius:4px;border:1px solid #bcaaa4;font-size:12px;">
+        <option value="90">精簡 (90px)</option>
+        <option value="130" selected>標準 (130px)</option>
+        <option value="180">加高 (180px)</option>
+        <option value="240">特大 (240px)</option>
+      </select>
+    </label>
+  `;
+  btnScan.insertAdjacentElement('afterend', ctrlWrap);
+
+  const colorInput = document.getElementById('winLineColor');
+  const heightSelect = document.getElementById('winChartHeight');
+
+  // 攔截 Canvas 2D strokeStyle，即時套用使用者選取的折線顏色
+  const wCtx = wCanvas.getContext('2d');
+  const origStroke = wCtx.stroke.bind(wCtx);
+  wCtx.stroke = function() {
+    if (this.lineWidth === 2) {
+      this.strokeStyle = lineColor;
+    }
+    origStroke();
+  };
+
+  colorInput.addEventListener('input', () => {
+    lineColor = colorInput.value;
+    if (typeof reviewIndex !== 'undefined') buildBoardAtStep(reviewIndex);
+  });
+
+  heightSelect.addEventListener('change', () => {
+    chartHeight = parseInt(heightSelect.value, 10);
+    wCanvas.style.height = chartHeight + 'px';
+    if (typeof reviewIndex !== 'undefined') buildBoardAtStep(reviewIndex);
+  });
+})();
+
+// ===== 2. 前端同步強制限制「每次落子後只能悔棋一次」 =====
+(function enforceSingleUndoLimit() {
+  let hasUndoQuota = false;
+  const undoBtn = $('undo');
+  if (!undoBtn) return;
+
+  function updateUndoBtnVisual() {
+    const allowed = hasUndoQuota && !busy && !isReviewMode && moves > 0;
+    undoBtn.style.opacity = allowed ? '1' : '0.45';
+    undoBtn.style.cursor = allowed ? 'pointer' : 'not-allowed';
+    undoBtn.title = allowed ? '悔棋（每次落子後限用一次）' : '每次落子後只能悔棋一次，無法連續悔棋';
+  }
+
+  // 攔截 API 請求：新局與悔棋後清空額度；落子或虛手後獲得一次額度
+  const _prevApi = api;
+  api = async function(path, data = {}) {
+    const res = await _prevApi(path, data);
+    if (path === 'new' || path === 'undo') {
+      hasUndoQuota = false;
+    } else if (path === 'move' || path === 'pass') {
+      hasUndoQuota = true;
+    }
+    updateUndoBtnVisual();
+    return res;
+  };
+
+  // 攔截悔棋按鈕點擊（捕獲階段），無額度時直接擋下
+  undoBtn.addEventListener('click', (e) => {
+    if (!hasUndoQuota) {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      msg('⚠️ 每次落子後只能悔棋一次，無法連續悔棋！');
+    }
+  }, true);
+
+  setInterval(updateUndoBtnVisual, 400);
+})();
