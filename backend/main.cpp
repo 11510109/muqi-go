@@ -172,15 +172,22 @@ int main() {
         } catch(const std::exception& e){ res.status=400; res.set_content(json{{"ok",false},{"error",e.what()}}.dump(),"application/json"); }
     });
 
-    svr.Post("/api/undo", [](const httplib::Request&, httplib::Response& res){
+   svr.Post("/api/undo", [](const httplib::Request&, httplib::Response& res){
         std::lock_guard<std::mutex> lock(gameMutex);
         try {
+            if (!canUndo || moveCount == 0) {
+                throw std::runtime_error("每次落子後只能悔棋一次，無法連續悔棋");
+            }
             engine.command("undo");
-            if(moveCount>0) --moveCount;
-            if(moveCount>0){ engine.command("undo"); --moveCount; }
-            gameOver=false;
-            res.set_content(state("已悔棋").dump(),"application/json");
-        } catch(const std::exception& e){ res.status=400; res.set_content(json{{"ok",false},{"error",e.what()}}.dump(),"application/json"); }
+            if (moveCount > 0) --moveCount;
+            if (moveCount > 0) { engine.command("undo"); --moveCount; }
+            canUndo = false; // 悔棋後立刻鎖定，必須等下次落子才能再悔
+            gameOver = false;
+            res.set_content(state("已悔棋（本回合已使用悔棋權限）").dump(), "application/json");
+        } catch(const std::exception& e) {
+            res.status = 400;
+            res.set_content(json{{"ok", false}, {"error", e.what()}}.dump(), "application/json");
+        }
     });
 
     svr.Post("/api/score", [](const httplib::Request&, httplib::Response& res){
