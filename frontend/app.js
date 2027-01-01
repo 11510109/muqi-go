@@ -202,10 +202,10 @@ function draw() {
     ctx.fillText(rowLabel, w - pad * 0.42, p);
   }
 
- let stars =;
-  if (size === 19) stars =;
-  else if (size === 13) stars =;
-  ctx.fillStyle = '#50351d';
+let stars = new Array();
+  if (size === 19) stars = new Array(3, 9, 15);
+  else if (size === 13) stars = new Array(3, 6, 9);
+  else stars = new Array(2, 4, 6);
   for (let x of stars) {
     for (let y of stars) {
       ctx.beginPath();
