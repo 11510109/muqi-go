@@ -1057,9 +1057,18 @@ buildBoardAtStep = function(stepIndex) {
     }
   });
 })();
-// ===== 限制局勢分析、點空與覆盤僅限「對局結束後」使用 =====
+// ===== 對局中開放「局勢分析」與「點空」，僅限制「局後覆盤」在終局後使用 =====
 (function enforcePostGameOnly() {
-  const restrictedIds = ['btnAnalyze', 'btnTerritory', 'btnEnterReview'];
+  const restrictedIds = ['btnEnterReview']; // ✅ 已移除 btnAnalyze 與 btnTerritory，對局中可隨時使用
+
+  // 確保局勢分析與點空按鈕永遠亮起可用
+  ['btnAnalyze', 'btnTerritory'].forEach(id => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    btn.style.opacity = '1';
+    btn.style.cursor = 'pointer';
+    btn.title = '對局中可隨時點擊分析局勢與點空';
+  });
 
   function syncAnalysisLockState() {
     const canUse = (isGameOver === true);
@@ -1068,9 +1077,37 @@ buildBoardAtStep = function(stepIndex) {
       if (!btn) return;
       btn.style.opacity = canUse ? '1' : '0.45';
       btn.style.cursor = canUse ? 'pointer' : 'not-allowed';
-      btn.title = canUse ? '' : '為維持對局公平性，此功能僅限對局結束或投子後使用';
+      btn.title = canUse ? '' : '此功能僅限對局結束或投子後使用';
     });
   }
+
+  restrictedIds.forEach(id => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    btn.addEventListener('click', (e) => {
+      if (!isGameOver) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        msg('⚠️ 請先完成本局或投子後，再進入局後覆盤！');
+      }
+    }, true);
+  });
+
+  const _origUpdateLabelsForLock = updateLabels;
+  updateLabels = function() {
+    _origUpdateLabelsForLock();
+    syncAnalysisLockState();
+  };
+
+  if ($('resign')) {
+    $('resign').addEventListener('click', () => {
+      isGameOver = true;
+      syncAnalysisLockState();
+    });
+  }
+
+  syncAnalysisLockState();
+})();
 
   // 攔截點擊事件（捕獲階段），若尚未終局直接阻擋並提示
   restrictedIds.forEach(id => {
