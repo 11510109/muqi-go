@@ -1057,86 +1057,21 @@ buildBoardAtStep = function(stepIndex) {
     }
   });
 })();
-// ===== 對局中開放「局勢分析」與「點空」，僅限制「局後覆盤」在終局後使用 =====
-(function enforcePostGameOnly() {
-  const restrictedIds = ['btnEnterReview']; // ✅ 已移除 btnAnalyze 與 btnTerritory，對局中可隨時使用
+// ===== 覆盤限制與狀態同步（安全精簡版） =====
+(function() {
+  const revBtn = document.getElementById('btnEnterReview');
+  if (!revBtn) return;
 
-  // 確保局勢分析與點空按鈕永遠亮起可用
-  ['btnAnalyze', 'btnTerritory'].forEach(id => {
-    const btn = document.getElementById(id);
-    if (!btn) return;
-    btn.style.opacity = '1';
-    btn.style.cursor = 'pointer';
-    btn.title = '對局中可隨時點擊分析局勢與點空';
-  });
+  revBtn.addEventListener('click', function(e) {
+    if (!isGameOver) {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      msg('⚠️ 請先完成對局或投子後，再使用局後覆盤！');
+    }
+  }, true);
 
-  function syncAnalysisLockState() {
-    const canUse = (isGameOver === true);
-    restrictedIds.forEach(id => {
-      const btn = document.getElementById(id);
-      if (!btn) return;
-      btn.style.opacity = canUse ? '1' : '0.45';
-      btn.style.cursor = canUse ? 'pointer' : 'not-allowed';
-      btn.title = canUse ? '' : '此功能僅限對局結束或投子後使用';
-    });
-  }
-
-  restrictedIds.forEach(id => {
-    const btn = document.getElementById(id);
-    if (!btn) return;
-    btn.addEventListener('click', (e) => {
-      if (!isGameOver) {
-        e.stopImmediatePropagation();
-        e.preventDefault();
-        msg('⚠️ 請先完成本局或投子後，再進入局後覆盤！');
-      }
-    }, true);
-  });
-
-  const _origUpdateLabelsForLock = updateLabels;
-  updateLabels = function() {
-    _origUpdateLabelsForLock();
-    syncAnalysisLockState();
-  };
-
-  if ($('resign')) {
-    $('resign').addEventListener('click', () => {
-      isGameOver = true;
-      syncAnalysisLockState();
-    });
-  }
-
-  syncAnalysisLockState();
-})();
-
-  // 攔截點擊事件（捕獲階段），若尚未終局直接阻擋並提示
-  restrictedIds.forEach(id => {
-    const btn = document.getElementById(id);
-    if (!btn) return;
-    btn.addEventListener('click', (e) => {
-      if (!isGameOver) {
-        e.stopImmediatePropagation();
-        e.preventDefault();
-        msg('⚠️ 對局進行中無法使用分析與覆盤，請先完成對局或投子！');
-      }
-    }, true);
-  });
-
-  // 監聽按鈕狀態與畫面更新，自動同步鎖定/解鎖外觀
-  const _origUpdateLabelsForLock = updateLabels;
-  updateLabels = function() {
-    _origUpdateLabelsForLock();
-    syncAnalysisLockState();
-  };
-
-  // 若玩家按「認輸」時原本程式沒把 isGameOver 設為 true，確保強制設為 true 並解鎖
-  if ($('resign')) {
-    $('resign').addEventListener('click', () => {
-      isGameOver = true;
-      syncAnalysisLockState();
-    });
-  }
-
-  // 初始化時先鎖定
-  syncAnalysisLockState();
+  setInterval(() => {
+    revBtn.style.opacity = isGameOver ? '1' : '0.45';
+    revBtn.style.cursor = isGameOver ? 'pointer' : 'not-allowed';
+  }, 500);
 })();
