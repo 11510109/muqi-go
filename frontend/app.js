@@ -1075,3 +1075,46 @@ buildBoardAtStep = function(stepIndex) {
     revBtn.style.cursor = isGameOver ? 'pointer' : 'not-allowed';
   }, 500);
 })();
+// ===== 局後覆盤進度拉條（Slider）模組 =====
+(function attachReviewSlider() {
+  const bar = document.getElementById('customReviewBar');
+  if (!bar) return;
+
+  // 建立獨立一列的拉條容器
+  const sliderWrap = document.createElement('div');
+  sliderWrap.style.cssText = `
+    width: 100%; display: flex; align-items: center; gap: 10px;
+    margin-top: 8px; padding: 4px 6px; box-sizing: border-box;
+  `;
+
+  sliderWrap.innerHTML = `
+    <span style="font-size: 12px; color: #5d4037; white-space: nowrap;">開局</span>
+    <input id="revSlider" type="range" min="0" max="0" value="0" step="1" style="
+      flex: 1; cursor: pointer; accent-color: #8d5b2c; height: 6px;
+    " />
+    <span id="revSliderMax" style="font-size: 12px; color: #5d4037; white-space: nowrap;">0 手</span>
+  `;
+
+  // 插入在覆盤工具列的最上方（按鈕列之前）
+  bar.insertBefore(sliderWrap, bar.firstChild);
+
+  const slider = document.getElementById('revSlider');
+  const sliderMaxLabel = document.getElementById('revSliderMax');
+
+  // 拖曳拉條時即時重繪該手盤面
+  slider.addEventListener('input', () => {
+    if (!isReviewMode) return;
+    reviewIndex = parseInt(slider.value, 10);
+    buildBoardAtStep(reviewIndex);
+  });
+
+  // 同步更新拉條最大值與當前位置（支援按鈕、鍵盤左右鍵切換時自動跟隨）
+  const _origBuildForSlider = buildBoardAtStep;
+  buildBoardAtStep = function(stepIndex) {
+    _origBuildForSlider(stepIndex);
+    const total = Array.isArray(reviewMoves) ? reviewMoves.length : 0;
+    slider.max = total;
+    slider.value = stepIndex;
+    sliderMaxLabel.textContent = total + ' 手';
+  };
+})();
