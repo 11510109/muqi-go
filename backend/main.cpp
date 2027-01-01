@@ -74,6 +74,7 @@ static std::string human="B", strength="normal";
 static double komi=7.5;
 static bool gameOver=false;
 static int moveCount=0;
+static bool canUndo=false;
 
 static std::string trim(std::string s) {
     auto a=s.find_first_not_of(" \t\r\n"); if(a==std::string::npos) return "";
@@ -124,7 +125,7 @@ int main() {
             engine.command("boardsize "+std::to_string(boardSize));
             engine.command("clear_board");
             engine.command("komi "+std::to_string(komi));
-            moveCount=0; gameOver=false;
+            moveCount=0; gameOver=false; canUndo=false;
 
             std::vector<std::string> hStones;
             if (handicap >= 2 && handicap <= 9) {
@@ -157,6 +158,7 @@ int main() {
             auto j=json::parse(req.body); std::string v=j.at("vertex").get<std::string>();
             engine.command("play "+human+" "+v); ++moveCount;
             std::string ai=aiMove(); ++moveCount;
+            canUndo=true;
             auto out=state("落子完成"); out["aiMove"]=ai;
             res.set_content(out.dump(),"application/json");
         } catch(const std::exception& e){ res.status=400; res.set_content(json{{"ok",false},{"error",e.what()}}.dump(),"application/json"); }
@@ -167,27 +169,25 @@ int main() {
         try {
             engine.command("play "+human+" pass"); ++moveCount;
             std::string ai=aiMove(); ++moveCount;
+            canUndo=true;
             auto out=state("已虛手"); out["aiMove"]=ai;
             res.set_content(out.dump(),"application/json");
         } catch(const std::exception& e){ res.status=400; res.set_content(json{{"ok",false},{"error",e.what()}}.dump(),"application/json"); }
     });
 
-   svr.Post("/api/undo", [](const httplib::Request&, httplib::Response& res){
+    svr.Post("/api/undo", [](const httplib::Request&, httplib::Response& res){
         std::lock_guard<std::mutex> lock(gameMutex);
         try {
             if (!canUndo || moveCount == 0) {
                 throw std::runtime_error("每次落子後只能悔棋一次，無法連續悔棋");
             }
             engine.command("undo");
-            if (moveCount > 0) --moveCount;
-            if (moveCount > 0) { engine.command("undo"); --moveCount; }
-            canUndo = false; // 悔棋後立刻鎖定，必須等下次落子才能再悔
-            gameOver = false;
-            res.set_content(state("已悔棋（本回合已使用悔棋權限）").dump(), "application/json");
-        } catch(const std::exception& e) {
-            res.status = 400;
-            res.set_content(json{{"ok", false}, {"error", e.what()}}.dump(), "application/json");
-        }
+            if(moveCount>0) --moveCount;
+            if(moveCount>0){ engine.command("undo"); --moveCount; }
+            canUndo=false;
+            gameOver=false;
+            res.set_content(state("已悔棋（本回合已使用悔棋權限）").dump(),"application/json");
+        } catch(const std::exception& e){ res.status=400; res.set_content(json{{"ok",false},{"error",e.what()}}.dump(),"application/json"); }
     });
 
     svr.Post("/api/score", [](const httplib::Request&, httplib::Response& res){
@@ -229,120 +229,3 @@ int main() {
                 if (line.empty()) continue;
                 if (line.rfind("whiteWin", 0) == 0) {
                     std::istringstream ls(line); std::string k; ls >> k >> whiteWin;
-                } else if (line.rfind("whiteLead", 0) == 0) {
-                    std::istringstream ls(line); std::string k; ls >> k >> whiteLead;
-                } else if (line.rfind("whiteOwnership", 0) == 0) {
-                    readingOwnership = true;
-                } else if (readingOwnership) {
- if (std::isalpha((unsigned char)line[0])) {
-                        readingOwnership = false;
-                    } else {
-                        std::istringstream ls(line);
-                        double val;
-                        while (ls >> val) ownership.push_back(val);
-                    }
-                }
-            }
-
-            json out = state("局勢分析完成");
-            out["blackWin"] = 1.0 - whiteWin;
-            out["whiteWin"] = whiteWin;
-            out["blackLead"] = -whiteLead;
-            out["ownership"] = ownership;
-            res.set_content(out.dump(), "application/json");
-        } catch(const std::exception& e) {
-            res.status = 400;
-            res.set_content(json{{"ok", false}, {"error", e.what()}}.dump(), "application/json");
-        }
-    });
-
-    svr.Post("/api/review_step", [](const httplib::Request& req, httplib::Response& res){
-        std::lock_guard<std::mutex> lock(gameMutex);
-        try {
-            auto j = json::parse(req.body);
-            int sz = j.value("size", boardSize);
-            double km = j.value("komi", komi);
-            auto hStones = j.value("handicapStones", std::vector<std::string>{});
-            auto stepMoves = j.value("moves", std::vector<json>{});
-            auto allMoves = j.value("allMoves", std::vector<json>{});
-
-            engine.command("boardsize " + std::to_string(sz));
-            engine.command("clear_board");
-            engine.command("komi " + std::to_string(km));
-            for (const auto& hs : hStones) engine.command("play B " + hs);
-            for (const auto& m : stepMoves) {
-                engine.command("play " + m.value("color", "B") + " " + m.value("vertex", "pass"));
-            }
-
-            std::string raw = engine.command("kata-raw-nn 0");
-            std::istringstream iss(raw);
-            std::string line;
-            double whiteWin = 0.5, whiteLead = 0.0;
-            std::vector<double> policy;
-            bool readingPolicy = false;
-
-            while (std::getline(iss, line)) {
-                line = trim(line);
-                if (line.empty()) continue;
-                if (line.rfind("whiteWin", 0) == 0) {
-                    std::istringstream ls(line); std::string k; ls >> k >> whiteWin;
-                } else if (line.rfind("whiteLead", 0) == 0) {
-                    std::istringstream ls(line); std::string k; ls >> k >> whiteLead;
-                } else if (line.rfind("policy", 0) == 0 && line.rfind("policyPass", 0) != 0) {
-                    readingPolicy = true;
-                } else if (readingPolicy) {
-                    if (std::isalpha((unsigned char)line[0])) {
-                        readingPolicy = false;
-                    } else {
-                        std::istringstream ls(line);
-                        std::string tok;
-                        while (ls >> tok) {
-                            if (tok == "NAN" || tok == "nan" || tok == "-nan") policy.push_back(-1.0);
-                            else {
-                                try { policy.push_back(std::stod(tok)); } catch (...) { policy.push_back(-1.0); }
-                            }
-                        }
-                    }
-                }
-            }
-
-            std::vector<std::pair<double, int>> cands;
-            for (int i = 0; i < (int)policy.size() && i < sz * sz; ++i) {
-                if (policy[i] > 0.01) cands.push_back({policy[i], i});
-            }
-            std::sort(cands.rbegin(), cands.rend());
-
-            const std::string letters = "ABCDEFGHJKLMNOPQRST";
-            json topMoves = json::array();
-            for (int i = 0; i < std::min(3, (int)cands.size()); ++i) {
-                int idx = cands[i].second;
-                int x = idx % sz;
-                int y = idx / sz;
-                std::string coord = std::string(1, letters[x]) + std::to_string(sz - y);
-                topMoves.push_back({{"vertex", coord}, {"prob", cands[i].first}});
-            }
-
-            engine.command("boardsize " + std::to_string(boardSize));
-            engine.command("clear_board");
-            engine.command("komi " + std::to_string(komi));
-            for (const auto& hs : hStones) engine.command("play B " + hs);
-            for (const auto& m : allMoves) {
-                engine.command("play " + m.value("color", "B") + " " + m.value("vertex", "pass"));
-            }
-
-            json out = state("覆盤單步分析完成");
-            out["blackWin"] = 1.0 - whiteWin;
-            out["whiteWin"] = whiteWin;
-            out["blackLead"] = -whiteLead;
-            out["topMoves"] = topMoves;
-            res.set_content(out.dump(), "application/json");
-        } catch(const std::exception& e) {
-            res.status = 400;
-            res.set_content(json{{"ok", false}, {"error", e.what()}}.dump(), "application/json");
-        }
-    });
-
-    int port=8080; if(const char* p=std::getenv("PORT")) port=std::atoi(p);
-    std::cout<<"Go server listening on 0.0.0.0:"<<port<<"\n";
-    svr.listen("0.0.0.0",port);
-}
