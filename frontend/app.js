@@ -473,7 +473,14 @@ if ($('score')) $('score').addEventListener('click', async () => {
   try {
     let res = await api('score');
     isGameOver = true;
-    msg(res.scoreText || res.message);
+    let text = res.scoreText || res.message;
+    msg(text);
+    // 判斷玩家是否獲勝
+    let playerWin = null;
+    if (res.score && (res.score[0] === 'B' || res.score[0] === 'W')) {
+      playerWin = (res.score[0] === human);
+    }
+    showResultModal(text, 'KataGo 已完成盤面點目與死活判定', playerWin);
   } catch (e) {
     msg('計算失敗：' + e.message);
   } finally {
@@ -485,8 +492,146 @@ if ($('resign')) $('resign').addEventListener('click', () => {
   if (busy || isGameOver || isReviewMode) return;
   isGameOver = true;
   msg('你已認輸，本局結束');
+  showResultModal('你已投子認輸', '勝敗乃兵家常事，隨時可以再挑戰一局！', false);
 });
 
 // 網頁載入後自動初始化棋盤並開始新局
 blank();
 newGame();
+// ===== 終局與投子專屬結算畫面 =====
+function showResultModal(title, subtitle, isWin) {
+  let old = document.getElementById('goResultModal');
+  if (old) old.remove();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'goResultModal';
+  overlay.style.cssText = `
+    position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 9999; animation: fadeIn 0.25s ease;
+  `;
+
+  const accentColor = isWin === true ? '#2e7d32' : (isWin === false ? '#c62828' : '#ef6c00');
+  const badgeText = isWin === true ? '🏆 勝利' : (isWin === false ? '🏳️ 敗北 / 投子' : '⚖️ 終局結算');
+
+  overlay.innerHTML = `
+    <div style="
+      background: #fdf8f0; border: 3px solid #8d5b2c; border-radius: 14px;
+      padding: 28px 32px; max-width: 340px; width: 88%; text-align: center;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.45); font-family: sans-serif; color: #3e2712;
+    ">
+      <div style="
+        display: inline-block; background: ${accentColor}; color: #fff;
+        padding: 4px 14px; border-radius: 20px; font-size: 13px; font-weight: bold; margin-bottom: 12px;
+      ">${badgeText}</div>
+      <h2 style="margin: 6px 0 10px; font-size: 24px; color: #2b1a0a;">${title}</h2>
+      <p style="margin: 0 0 18px; font-size: 15px; color: #5d4037; line-height: 1.5;">${subtitle}</p>
+      <div style="
+        background: #efe4d2; border-radius: 8px; padding: 10px; margin-bottom: 20px;
+        font-size: 14px; display: flex; justify-content: space-around;
+      ">
+        <span>總手數：<b>${moves}</b></span>
+        <span>黑提：<b>${capturedB}</b></span>
+        <span>白提：<b>${capturedW}</b></span>
+      </div>
+      <div style="display: flex; gap: 10px; justify-content: center;">
+        <button id="modalReviewBtn" style="
+          flex: 1; padding: 10px; border: 1px solid #8d5b2c; background: #fff;
+          color: #5d4037; border-radius: 8px; font-weight: bold; cursor: pointer;
+        ">查看棋盤</button>
+        <button id="modalNewBtn" style="
+          flex: 1; padding: 10px; border: none; background: #8d5b2c;
+          color: #fff; border-radius: 8px; font-weight: bold; cursor: pointer;
+        ">再來一局</button>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+  document.getElementById('modalReviewBtn').onclick = () => overlay.remove();
+  document.getElementById('modalNewBtn').onclick = () => {
+    overlay.remove();
+    newGame();
+  };
+}
+function showResultModal(title, subtitle, isWin) {
+  let old = document.getElementById('goResultModal');
+  if (old) old.remove();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'goResultModal';
+  overlay.style.cssText = `
+    position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 9999;
+  `;
+
+  const accentColor = isWin === true ? '#2e7d32' : (isWin === false ? '#c62828' : '#ef6c00');
+  const badgeText = isWin === true ? '🏆 勝利' : (isWin === false ? '🏳️ 敗北 / 投子' : '⚖️ 終局結算');
+
+  overlay.innerHTML = `
+    <div style="
+      background: #fdf8f0; border: 3px solid #8d5b2c; border-radius: 14px;
+      padding: 28px 32px; max-width: 340px; width: 88%; text-align: center;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.45); font-family: sans-serif; color: #3e2712;
+    ">
+      <div style="
+        display: inline-block; background: ${accentColor}; color: #fff;
+        padding: 4px 14px; border-radius: 20px; font-size: 13px; font-weight: bold; margin-bottom: 12px;
+      ">${badgeText}</div>
+      <h2 style="margin: 6px 0 10px; font-size: 24px; color: #2b1a0a;">${title}</h2>
+      <p style="margin: 0 0 18px; font-size: 15px; color: #5d4037; line-height: 1.5;">${subtitle}</p>
+      <div style="
+        background: #efe4d2; border-radius: 8px; padding: 10px; margin-bottom: 20px;
+        font-size: 14px; display: flex; justify-content: space-around;
+      ">
+        <span>總手數：<b>${moves}</b></span>
+        <span>黑提：<b>${capturedB}</b></span>
+        <span>白提：<b>${capturedW}</b></span>
+      </div>
+      <div style="display: flex; gap: 10px; justify-content: center;">
+        <button id="modalReviewBtn" style="
+          flex: 1; padding: 10px; border: 1px solid #8d5b2c; background: #fff;
+          color: #5d4037; border-radius: 8px; font-weight: bold; cursor: pointer;
+        ">查看棋盤</button>
+        <button id="modalNewBtn" style="
+          flex: 1; padding: 10px; border: none; background: #8d5b2c;
+          color: #fff; border-radius: 8px; font-weight: bold; cursor: pointer;
+        ">再來一局</button>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+  document.getElementById('modalReviewBtn').onclick = () => overlay.remove();
+  document.getElementById('modalNewBtn').onclick = () => {
+    overlay.remove();
+    if ($('new')) $('new').click();
+    else if (typeof newGame === 'function') newGame();
+  };
+}
+
+// 自動偵測伺服器回傳的 AI 認輸與終局算分結果
+const _origApi = api;
+api = async function(path, data = {}) {
+  const res = await _origApi(path, data);
+  if (res.aiMove && res.aiMove.toLowerCase() === 'resign') {
+    isGameOver = true;
+    showResultModal('AI 投子認輸！', '恭喜你精彩擊敗了 KataGo！', true);
+  } else if (path === 'score' && res.scoreText) {
+    isGameOver = true;
+    let playerWin = null;
+    if (res.score && (res.score[0] === 'B' || res.score[0] === 'W')) {
+      playerWin = (res.score[0] === human);
+    }
+    showResultModal(res.scoreText, 'KataGo 已完成盤面點目與死活判定', playerWin);
+  }
+  return res;
+};
+
+// 自動偵測玩家點擊「投子／認輸」按鈕
+if ($('resign')) {
+  $('resign').addEventListener('click', () => {
+    showResultModal('你已投子認輸', '勝敗乃兵家常事，隨時可以再挑戰一局！', false);
+  });
+}
