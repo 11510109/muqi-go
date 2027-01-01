@@ -635,3 +635,123 @@ if ($('resign')) {
     showResultModal('你已投子認輸', '勝敗乃兵家常事，隨時可以再挑戰一局！', false);
   });
 }
+// ===== 局勢分析與點空（領地視覺化）模組 =====
+let territoryGrid = null;
+let showTerritory = false;
+
+// 攔截原本的 draw()，在棋盤最上層疊加點空方塊
+const _origDrawForTerritory = draw;
+draw = function() {
+  _origDrawForTerritory();
+  if (!showTerritory || !territoryGrid || territoryGrid.length !== size * size) return;
+
+  let dpr = window.devicePixelRatio || 1;
+  let w = canvas.width / dpr;
+  let pad = w / (size + 1.6);
+  let step = (w - 2 * pad) / (size - 1);
+
+  ctx.save();
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      // KataGo ownership: 負值為黑領地，正值為白領地（範圍 -1 到 1）
+      let val = territoryGrid[y * size + x];
+      if (Math.abs(val) < 0.35) continue; // 過濾尚未確定的中立地帶
+
+      let px = pad + x * step;
+      let py = pad + y * step;
+      let boxSize = step * 0.34 * Math.min(1, Math.abs(val) * 1.2);
+
+      ctx.fillStyle = val < 0
+        ? 'rgba(15, 15, 15, 0.82)'
+        : 'rgba(255, 255, 255, 0.92)';
+      ctx.fillRect(px - boxSize / 2, py - boxSize / 2, boxSize, boxSize);
+
+      ctx.strokeStyle = val < 0 ? 'rgba(255,255,255,0.45)' : 'rgba(0,0,0,0.45)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(px - boxSize / 2, py - boxSize / 2, boxSize, boxSize);
+    }
+  }
+  ctx.restore();
+};
+
+// 自動建立局勢分析浮動面板與控制按鈕
+(function initAnalysisUI() {
+  const panel = document.createElement('div');
+  panel.id = 'analysisPanel';
+  panel.style.cssText = `
+    max-width: 760px; margin: 10px auto; padding: 10px 14px;
+    background: #fdf8f0; border: 1.5px solid #c99551; border-radius: 10px;
+    font-family: sans-serif; color: #3e2712; box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+  `;
+
+  panel.innerHTML = `
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;">
+      <div style="display: flex; gap: 8px;">
+        <button id="btnAnalyze" style="
+          padding: 6px 14px; background: #2e7d32; color: #fff; border: none;
+          border-radius: 6px; font-weight: bold; cursor: pointer;
+        ">📊 局勢分析</button>
+        <button id="btnTerritory" style="
+          padding: 6px 14px; background: #5d4037; color: #fff; border: none;
+          border-radius: 6px; font-weight: bold; cursor: pointer;
+        ">🗺️ 點空顯示：關</button>
+      </div>
+      <span id="analysisText" style="font-size: 14px; font-weight: bold;">點擊「局勢分析」查看勝率與目數差</span>
+    </div>
+    <div style="
+      margin-top: 8px; height: 14px; background: #eee; border-radius: 7px;
+      overflow: hidden; display: flex; border: 1px solid #8d5b2c;
+    ">
+      <div id="barBlack" style="width: 50%; background: #1c1c1c; transition: width 0.35s;"></div>
+      <div id="barWhite" style="width: 50%; background: #fafafa; transition: width 0.35s;"></div>
+    </div>
+  `;
+
+  canvas.parentElement.insertAdjacentElement('afterend', panel);
+
+  const btnAnalyze = document.getElementById('btnAnalyze');
+  const btnTerritory = document.getElementById('btnTerritory');
+  const analysisText = document.getElementById('analysisText');
+  const barBlack = document.getElementById('barBlack');
+  const barWhite = document.getElementById('barWhite');
+
+  btnAnalyze.addEventListener('click', async () => {
+    if (busy) return;
+    btnAnalyze.disabled = true;
+    analysisText.textContent = 'KataGo 正在評估盤面局勢...';
+    try {
+      const res = await api('analyze');
+      const bWinPct = (res.blackWin * 100).toFixed(1);
+      const wWinPct = (res.whiteWin * 100).toFixed(1);
+      const lead = res.blackLead;
+      const leadStr = Math.abs(lead) < 0.2
+        ? '雙方均勢'
+        : (lead > 0 ? `黑領先 ${lead.toFixed(1)} 目` : `白領先 ${Math.abs(lead).toFixed(1)} 目`);
+
+      barBlack.style.width = bWinPct + '%';
+      barWhite.style.width = wWinPct + '%';
+      analysisText.textContent = `黑勝率 ${bWinPct}% ｜ 白勝率 ${wWinPct}%（${leadStr}）`;
+
+      if (res.ownership && res.ownership.length === size * size) {
+        territoryGrid = res.ownership;
+        showTerritory = true;
+        btnTerritory.textContent = '🗺️ 點空顯示：開';
+        draw();
+      }
+    } catch (e) {
+      analysisText.textContent = '分析失敗：' + e.message;
+    } finally {
+      btnAnalyze.disabled = false;
+    }
+  });
+
+  btnTerritory.addEventListener('click', () => {
+    if (!territoryGrid) {
+      btnAnalyze.click();
+      return;
+    }
+    showTerritory = !showTerritory;
+    btnTerritory.textContent = showTerritory ? '🗺️ 點空顯示：開' : '🗺️ 點空顯示：關';
+    draw();
+  });
+})();
